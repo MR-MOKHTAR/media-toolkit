@@ -105,6 +105,21 @@ Environment variables for the build:
 - `DOWNLOADER_SKIP_TOOL_FETCH=1` — never touch the network (airgapped dev)
 - `DOWNLOADER_FORCE_TOOL_FETCH=1` — re-download the tools, ignoring the cache
 
+## Auto-update
+
+Installed copies check `releases/latest/download/latest.json` via the Tauri
+updater plugin and verify downloads against the public key embedded in
+`src-tauri/tauri.conf.json`.
+
+- **Signing key:** kept locally at `~/.tauri/mediatoolkit.key` — never commit
+  the private key to the repository.
+- **Repository secrets:** `.github/workflows/release.yml` expects
+  `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` so CI
+  can sign each bundle and merge `latest.json` across the matrix jobs.
+- **Publishing:** tag builds create a *draft* release. Installed apps only see
+  the update once that draft release is published, because GitHub only serves
+  `releases/latest/download/latest.json` from a published release.
+
 ## Layout
 
 ```

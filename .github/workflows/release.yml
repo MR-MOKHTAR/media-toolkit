@@ -132,6 +132,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # yt-dlp, ffmpeg and ffprobe are downloaded by src-tauri/build.rs
           # during this step, straight from their upstream GitHub releases.
           # Without this the download is best-effort: a rate-limited runner
@@ -151,6 +153,11 @@ jobs:
           releaseBody: "See the assets to download this version and install."
           releaseDraft: true
           prerelease: false
+          # Each matrix job merges its platform entry into the same release's
+          # latest.json. Because the release is created as a draft, latest.json
+          # becomes reachable at releases/latest/download/latest.json only once
+          # the draft release is published.
+          uploadUpdaterJson: true
           args: ${{ matrix.args }}
 
       # The installers are attached to the release by the step above; this is
@@ -166,3 +173,4 @@ jobs:
             src-tauri/target/*/release/bundle/deb/*.deb
             src-tauri/target/*/release/bundle/nsis/*.exe
             src-tauri/target/*/release/bundle/msi/*.msi
+            src-tauri/target/*/release/bundle/**/*.sig

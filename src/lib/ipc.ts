@@ -5,11 +5,18 @@
  * the backend's shape reviewable in one screen, and it is the only place that
  * has to change when a command signature moves.
  */
+import { getVersion } from "@tauri-apps/api/app";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { open } from "@tauri-apps/plugin-dialog";
+import { relaunch } from "@tauri-apps/plugin-process";
+import {
+  check,
+  type DownloadEvent,
+  type Update,
+} from "@tauri-apps/plugin-updater";
 
 import { AUDIO_EXTENSIONS, VIDEO_EXTENSIONS } from "./mediaKind";
 import type {
@@ -340,3 +347,19 @@ export const onJobMeta = (
   handler: (payload: JobMetaEvent) => void,
 ): Promise<UnlistenFn> =>
   listen<JobMetaEvent>(META_EVENT, ({ payload }) => handler(payload));
+
+// ------------------------------------------------------------- app update
+//
+// Signed updates of the desktop app itself, separate from `updateYtdlp` above.
+
+export type { DownloadEvent as AppUpdateDownloadEvent, Update as AppUpdate };
+
+/** True only inside the Tauri webview, not in a plain browser (`vite dev`). */
+export const isTauriEnv = () =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export const getAppVersion = () => getVersion();
+
+export const checkAppUpdate = () => check();
+
+export const relaunchApp = () => relaunch();
