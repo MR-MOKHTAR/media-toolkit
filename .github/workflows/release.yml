@@ -157,7 +157,7 @@ jobs:
           # latest.json. Because the release is created as a draft, latest.json
           # becomes reachable at releases/latest/download/latest.json only once
           # the draft release is published.
-          uploadUpdaterJson: true
+          includeUpdaterJson: true
           args: ${{ matrix.args }}
 
       # The installers are attached to the release by the step above; this is
