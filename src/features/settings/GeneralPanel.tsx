@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Moon, Sun } from "lucide-react";
+import { Loader2, Moon, RefreshCw, Sun } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { SectionLabel } from "../../components/ui/Card";
+import { Button } from "../../components/ui/Button";
+import { Card, SectionLabel } from "../../components/ui/Card";
 import { CheckRow } from "../../components/ui/CheckRow";
 import { Segmented } from "../../components/ui/Segmented";
 import {
@@ -10,6 +11,8 @@ import {
   type AppLanguage,
   type EffectsLevel,
 } from "../../hooks/useAppPreferences";
+import { useAppUpdate } from "../../hooks/useAppUpdate";
+import { APP_VERSION } from "../../lib/appVersion";
 import * as ipc from "../../lib/ipc";
 import type { TraySettings } from "../jobs/types";
 
@@ -32,6 +35,17 @@ export function GeneralPanel({
 }: Props) {
   const { t } = useTranslation();
   const [tray, setTray] = useState<TraySettings | null>(null);
+  const {
+    currentVersion,
+    checking,
+    installing,
+    availableVersion,
+    autoCheck,
+    checkForUpdate,
+    openDialog,
+    setAutoCheck,
+  } = useAppUpdate();
+  const displayVersion = APP_VERSION || currentVersion || "—";
 
   useEffect(() => {
     let cancelled = false;
@@ -89,6 +103,52 @@ export function GeneralPanel({
         disabled={!tray?.available}
         onChange={(enabled) => void ipc.setCloseToTray(enabled).then(setTray).catch(() => undefined)}
       />
+
+      <section className="flex flex-col gap-3 border-t border-line pt-5">
+        <SectionLabel>{t("updates_section")}</SectionLabel>
+
+        <Card
+          padding="sm"
+          className="flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-sm text-fg">
+            <span>{t("app_version", { version: displayVersion })}</span>
+            {availableVersion && (
+              <button
+                type="button"
+                onClick={openDialog}
+                className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent transition-opacity hover:opacity-80"
+              >
+                {t("update_available_badge", { version: availableVersion })}
+              </button>
+            )}
+          </div>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={checking || installing}
+            icon={
+              checking ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <RefreshCw size={14} />
+              )
+            }
+            onClick={() => void checkForUpdate({ manual: true })}
+          >
+            {checking ? t("update_checking") : t("update_check_now")}
+          </Button>
+        </Card>
+
+        <CheckRow
+          control="switch"
+          label={t("update_auto_check")}
+          hint={t("update_auto_check_hint")}
+          checked={autoCheck}
+          onChange={setAutoCheck}
+        />
+      </section>
     </>
   );
 }

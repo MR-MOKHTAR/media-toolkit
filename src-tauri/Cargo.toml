@@ -47,6 +47,11 @@ tauri-plugin-single-instance = "2"
 # localhost, which is the worst kind of difference: a copy button that passes
 # every manual test and is dead for every user.
 tauri-plugin-clipboard-manager = "2"
+# Signed in-app updates of the desktop app itself (separate from `updater.rs`,
+# which updates the bundled yt-dlp binary). `process` provides `relaunch()` so
+# Linux installs can restart straight into the new version once applied.
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }

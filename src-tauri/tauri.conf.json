@@ -52,6 +52,18 @@
     "resources": {
       "binaries": "./binaries",
       "resources/THIRD-PARTY.md": "THIRD-PARTY.md"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFFQjdFNjE1NUNCM0YwQTAKUldTZzhMTmNGZWEzSHNyMUwrOVR0Z1ZFajhPcGdsZzJjaEFub1pTMnhXK251Y1RjcDdGK1p5VEsK",
+      "endpoints": [
+        "https://github.com/MR-MOKHTAR/media-toolkit/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }
