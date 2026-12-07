@@ -7,7 +7,7 @@
 //! applies: there is nothing to extract, and yt-dlp fetches it on a single
 //! connection.
 //!
-//! This module is the other half. It takes the URL at its word, opens eight
+//! This module is the other half. It takes the URL at its word, opens parallel
 //! connections to it, writes them into their own ranges of one file, and
 //! remembers which ranges landed -- so an interrupted download resumes instead
 //! of starting again. It also downloads *anything*, not just media: an
@@ -15,6 +15,8 @@
 //! recognised, which meant most links did nothing at all.
 //!
 //! Which of the two runs is decided in `download::choose_engine`.
+
+mod ranges;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -38,14 +40,14 @@ use crate::filetype::{self, SNIFF_BYTES};
 use crate::jobs::{CancelSignal, Emitters, JobKind, JobProgress, MediaClass, Stage};
 use crate::{network, paths, ratelimit};
 
-/// One range request's worth of file.
+/// Resume granularity. Plain downloads can request multiple blocks at once.
 ///
 /// 4 MiB is large enough that the per-request overhead disappears against the
 /// transfer, and small enough that losing one to a cancelled job costs almost
 /// nothing on the resume.
 const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
 
-/// The most connections opened against one file.
+/// Initial maximum for direct links and fixed ceiling for muxed streams.
 ///
 /// The same reasoning yt-dlp is given for fragments: this is network-bound
 /// work, so the core count says nothing about the right figure. Eight is where
@@ -54,13 +56,13 @@ const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
 /// to fill a fast line -- see `connections_for`.
 const CONNECTIONS: usize = 16;
 
-/// The sockets the app is willing to hold open across *all* the files it is
+/// Target socket budget shared across the files the app is
 /// splitting at once. One download gets the most it can use; four share the
 /// same budget instead of opening four times as many, which is where a host
 /// starts answering 429 and a home router starts dropping connections.
 const SOCKET_BUDGET: usize = 32;
 
-/// No file gets fewer than this, however many are running.
+/// Initial minimum for large queues. Busy origins can back off further.
 const MIN_CONNECTIONS: usize = 4;
 
 /// A file smaller than this is never given more than eight connections: with
@@ -151,7 +153,7 @@ const MANIFEST_EXTENSIONS: &[&str] = &["m3u8", "m3u", "mpd"];
 
 /// The shared client.
 ///
-/// One per proxy setting: connection pooling across the eight workers is most
+/// One per proxy setting: connection pooling across parallel workers is most
 /// of why this is fast, and a client built per download throws the pool away
 /// with it. Rebuilt only when the proxy changes, so a new setting applies to
 /// the next request -- the transfers already running keep the client they
@@ -404,6 +406,21 @@ pub async fn probe_with(
     })
 }
 
+// Only direct jobs keep the main window alive. Muxed media uses fetch_to.
+static ACTIVE_DIRECT: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn active() -> bool {
+    ACTIVE_DIRECT.load(Ordering::Acquire) != 0
+}
+
+struct DirectGuard;
+
+impl Drop for DirectGuard {
+    fn drop(&mut self) {
+        ACTIVE_DIRECT.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Runs the download and returns where the finished file landed.
 ///
 /// `output_name` renames the file and keeps whatever extension the server said
@@ -422,6 +439,8 @@ pub async fn run(
     output_name: Option<&str>,
     info: &FileInfo,
 ) -> AppResult<PathBuf> {
+    ACTIVE_DIRECT.fetch_add(1, Ordering::AcqRel);
+    let _active = DirectGuard;
     let (server_stem, ext) = filetype::split_name(&info.filename);
     let stem = output_name
         .map(str::trim)
@@ -451,7 +470,11 @@ pub async fn run(
         // Scoped, because the closure holds `emitters` for as long as it lives
         // and the completion event below needs it back.
         let mut report = |downloaded: u64, total: Option<u64>, speed: Option<f64>| {
-            emit(emitters, id, downloaded, total, speed);
+            // The native transfer and its checkpoints never wait for a hidden
+            // webview. The next sample refreshes the UI when it returns.
+            if !crate::tray::hidden() {
+                emit(emitters, id, downloaded, total, speed);
+            }
         };
 
         transfer(cancel, url, headers, &part, info, &mut report).await
@@ -520,7 +543,11 @@ pub async fn fetch_to(
         head: None,
     };
 
-    let outcome = transfer(cancel, url, Some(headers), part, &info, report).await;
+    let outcome = if size_bytes >= SPLIT_THRESHOLD {
+        segmented_inner(cancel, url, Some(headers), part, size_bytes, &info, report, false).await
+    } else {
+        single(cancel, url, Some(headers), part, &info, report).await
+    };
     if outcome.is_err() {
         prune_if_tiny(part).await;
     }
@@ -700,6 +727,20 @@ async fn segmented(
     info: &FileInfo,
     report: &mut (dyn FnMut(u64, Option<u64>, Option<f64>) + Send),
 ) -> AppResult<u64> {
+    segmented_inner(cancel, url, headers, part, total, info, report, true).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn segmented_inner(
+    cancel: &CancelSignal,
+    url: &str,
+    headers: Option<&HeaderMap>,
+    part: &Path,
+    total: u64,
+    info: &FileInfo,
+    report: &mut (dyn FnMut(u64, Option<u64>, Option<f64>) + Send),
+    direct: bool,
+) -> AppResult<u64> {
     let mut state = load_state(part, total, info.tag.as_deref()).await;
     let chunks = total.div_ceil(CHUNK_SIZE) as u32;
 
@@ -741,6 +782,29 @@ async fn segmented(
             .collect(),
     );
 
+    let checkpoint = |state: &mut PartState| {
+        if !direct {
+            sync_partial_state(state, &pending, &flushed, chunks, total);
+            return;
+        }
+        // Pending is the sorted complement of the blocks present on entry.
+        // Rebuild in order without a binary search or a sort per completion.
+        state.done.clear();
+        state.partial.clear();
+        let mut next = 0;
+        for (&index, counter) in pending.iter().zip(flushed.iter()) {
+            state.done.extend(next..index);
+            next = index + 1;
+            let written = counter.load(Ordering::Acquire);
+            if written == chunk_len(index, chunks, total) {
+                state.done.push(index);
+            } else if written > 0 {
+                state.partial.insert(index, written);
+            }
+        }
+        state.done.extend(next..chunks);
+    };
+
     let mut downloaded =
         bytes_of(&state.done, chunks, total) + state.partial.values().copied().sum::<u64>();
     report(downloaded, Some(total), None);
@@ -754,45 +818,62 @@ async fn segmented(
     // on disk and retries resume past them).
     let received = Arc::new(AtomicU64::new(0));
     let (tx, mut rx) = mpsc::channel::<u32>(256);
-    let next = Arc::new(AtomicUsize::new(0));
     let mut workers = JoinSet::new();
 
     let (_split, active) = SplitGuard::enter();
-    for _ in 0..connections_for(total, active).min(pending.len()) {
+    if direct {
+        let url = url.to_owned();
+        let headers = headers.cloned();
+        let part = part.to_owned();
         let queue = Arc::clone(&pending);
         let progress = Arc::clone(&flushed);
-        let cursor = Arc::clone(&next);
-        let sender = tx.clone();
         let counter = Arc::clone(&received);
-        let worker_cancel = cancel.clone();
-        let url = url.to_string();
-        let headers = headers.cloned();
-        let part = part.to_path_buf();
-
+        let signal = cancel.clone();
+        let sender = tx.clone();
         workers.spawn(async move {
-            loop {
-                let slot = cursor.fetch_add(1, Ordering::Relaxed);
-                let Some(&index) = queue.get(slot) else {
-                    return Ok(());
-                };
-                let start = u64::from(index) * CHUNK_SIZE;
-                let end = (start + CHUNK_SIZE).min(total) - 1;
-                fetch_chunk(
-                    &worker_cancel,
-                    &url,
-                    headers.as_ref(),
-                    &part,
-                    start,
-                    end,
-                    &progress[slot],
-                    &counter,
-                )
-                .await?;
-                // A full chunk is on disk. Losing this message would only cost
-                // a refetch after a crash, so the send is not worth failing on.
-                let _ = sender.send(index).await;
-            }
+            // Only channel closure matters here. No per-block messages or
+            // progress callbacks can hold up scheduling the next request.
+            let _alive = sender;
+            ranges::run(url, headers, part, total, queue, progress, counter, signal).await
         });
+    } else {
+        let next = Arc::new(AtomicUsize::new(0));
+        for _ in 0..connections_for(total, active).min(pending.len()) {
+            let queue = Arc::clone(&pending);
+            let progress = Arc::clone(&flushed);
+            let cursor = Arc::clone(&next);
+            let sender = tx.clone();
+            let counter = Arc::clone(&received);
+            let worker_cancel = cancel.clone();
+            let url = url.to_string();
+            let headers = headers.cloned();
+            let part = part.to_path_buf();
+
+            workers.spawn(async move {
+                loop {
+                    let slot = cursor.fetch_add(1, Ordering::Relaxed);
+                    let Some(&index) = queue.get(slot) else {
+                        return Ok(());
+                    };
+                    let start = u64::from(index) * CHUNK_SIZE;
+                    let end = (start + CHUNK_SIZE).min(total) - 1;
+                    fetch_chunk(
+                        &worker_cancel,
+                        &url,
+                        headers.as_ref(),
+                        &part,
+                        start,
+                        end,
+                        &progress[slot],
+                        &counter,
+                    )
+                    .await?;
+                    // A full chunk is on disk. Losing this message would only cost
+                    // a refetch after a crash, so the send is not worth failing on.
+                    let _ = sender.send(index).await;
+                }
+            });
+        }
     }
     // The loop below ends when every sender is gone, so this one must not be
     // held: with it alive, `recv` waits forever on a finished download.
@@ -803,6 +884,7 @@ async fn segmented(
     let baseline = downloaded;
     let mut meter = Meter::new(baseline);
     let mut last_saved = Instant::now();
+    let mut last_checkpoint = baseline;
     let mut clock = tokio::time::interval(SAMPLE_EVERY);
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -818,7 +900,7 @@ async fn segmented(
                 })
                 .await;
                 workers.shutdown().await;
-                sync_partial_state(&mut state, &pending, &flushed, chunks, total);
+                checkpoint(&mut state);
                 save_state(part, &state).await;
                 return Err(AppError::Cancelled);
             }
@@ -828,8 +910,9 @@ async fn segmented(
                 // Capped at the total as a last line of defence: whatever the
                 // arithmetic, "120 MB of 100 MB" is never true.
                 downloaded = (baseline + received.load(Ordering::Relaxed)).min(total);
-                if last_saved.elapsed() >= STATE_INTERVAL {
-                    sync_partial_state(&mut state, &pending, &flushed, chunks, total);
+                if last_saved.elapsed() >= STATE_INTERVAL && (!direct || downloaded != last_checkpoint) {
+                    last_checkpoint = downloaded;
+                    checkpoint(&mut state);
                     save_state(part, &state).await;
                     last_saved = Instant::now();
                 }
@@ -845,7 +928,7 @@ async fn segmented(
                     state.done.push(index);
                     state.partial.remove(&index);
                     if last_saved.elapsed() >= STATE_INTERVAL {
-                        sync_partial_state(&mut state, &pending, &flushed, chunks, total);
+                        checkpoint(&mut state);
                         save_state(part, &state).await;
                         last_saved = Instant::now();
                     }
@@ -865,11 +948,14 @@ async fn segmented(
         }
     }
 
-    sync_partial_state(&mut state, &pending, &flushed, chunks, total);
+    checkpoint(&mut state);
     save_state(part, &state).await;
 
     if let Some(error) = failure {
         return Err(error);
+    }
+    if direct && state.done.len() != chunks as usize {
+        return Err(AppError::network("incomplete range download"));
     }
 
     // Said once, from the counter itself, so the last report is the true end of
@@ -1223,7 +1309,8 @@ async fn single_once(
             .map_err(|error| AppError::io(part, error))?;
         downloaded += bytes.len() as u64;
         unflushed += bytes.len();
-        if unflushed >= FLUSH_STEP {
+        let flush_step = if headers.is_none() { WRITE_BUFFER } else { FLUSH_STEP };
+        if unflushed >= flush_step {
             file.flush()
                 .await
                 .map_err(|error| AppError::io(part, error))?;
@@ -1231,7 +1318,9 @@ async fn single_once(
         }
 
         // The speed limit, given up the moment cancel is pressed.
-        if cancel.guard(ratelimit::take(bytes.len())).await.is_err() {
+        if (headers.is_some() || ratelimit::limit().is_some())
+            && cancel.guard(ratelimit::take(bytes.len())).await.is_err()
+        {
             let _ = file.flush().await;
             return Err(AppError::Cancelled);
         }

@@ -37,6 +37,16 @@ static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
 /// Whether a tray icon exists to restore the window from.
 static TRAY_READY: AtomicBool = AtomicBool::new(false);
 
+static HIDDEN: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn hidden() -> bool {
+    HIDDEN.load(Ordering::Relaxed)
+}
+
+pub(crate) fn set_hidden(value: bool) {
+    HIDDEN.store(value, Ordering::Relaxed);
+}
+
 /// What the app keeps hold of: the icon itself, and the two menu entries whose
 /// text follows the interface language. Menu text lives in Rust and the
 /// language lives in the webview, so the webview pushes it -- see `set_labels`.
@@ -105,7 +115,9 @@ fn build(app: &AppHandle) -> tauri::Result<Tray> {
 pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
-        let _ = window.show();
+        if window.show().is_ok() {
+            set_hidden(false);
+        }
         let _ = window.set_focus();
         let _ = window.emit(VISIBILITY_EVENT, true);
     }

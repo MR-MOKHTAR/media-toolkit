@@ -113,10 +113,22 @@ pub fn run() {
             // there is a tray to bring it back from. Every route to "close" --
             // the title bar, Alt+F4, the taskbar -- arrives here.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" && tray::hide_on_close() {
+                if window.label() != "main" {
+                    return;
+                }
+                if tray::hide_on_close() {
                     api.prevent_close();
-                    let _ = window.hide();
-                    let _ = tauri::Emitter::emit(window, tray::VISIBILITY_EVENT, false);
+                    if window.hide().is_ok() {
+                        tray::set_hidden(true);
+                        let _ = tauri::Emitter::emit(window, tray::VISIBILITY_EVENT, false);
+                    } else {
+                        let _ = window.minimize();
+                    }
+                } else if direct::active() {
+                    // Without a tray, leave a taskbar entry to restore the job.
+                    // Explicit Quit still reaches the normal exit handler.
+                    api.prevent_close();
+                    let _ = window.minimize();
                 }
             }
         })
