@@ -18,6 +18,7 @@ import { navRow } from "../../components/ui/navRow";
 import { cn } from "../../lib/cn";
 import type { AppLanguage, EffectsLevel } from "../../hooks/useAppPreferences";
 import type { ToastType } from "../../types/feedback";
+import type { useDownloadSettings } from "../downloads/useDownloadSettings";
 import { DownloadsPanel } from "./DownloadsPanel";
 import { GeneralPanel } from "./GeneralPanel";
 import { NetworkPanel } from "./NetworkPanel";
@@ -28,8 +29,7 @@ import { SETTINGS_SECTIONS, useSettingsSection } from "./useSettingsSection";
 interface Props {
   open: boolean;
   onClose: () => void;
-  darkMode: boolean;
-  onToggleTheme: () => void;
+  downloadSettings: ReturnType<typeof useDownloadSettings>;
   language: AppLanguage;
   onLanguageChange: (language: AppLanguage) => void;
   effects: EffectsLevel;
@@ -84,8 +84,7 @@ const RAIL = SETTINGS_SECTIONS.map((key) => ({ key, ...SECTIONS[key] }));
 export function SettingsScreen({
   open,
   onClose,
-  darkMode,
-  onToggleTheme,
+  downloadSettings,
   language,
   onLanguageChange,
   effects,
@@ -120,8 +119,6 @@ export function SettingsScreen({
   const body: Record<SettingsSection, ReactNode> = {
     general: (
       <GeneralPanel
-        darkMode={darkMode}
-        onToggleTheme={onToggleTheme}
         language={language}
         onLanguageChange={onLanguageChange}
         effects={effects}
@@ -129,7 +126,7 @@ export function SettingsScreen({
       />
     ),
     storage: <StoragePanel notify={notify} />,
-    downloads: <DownloadsPanel />,
+    downloads: <DownloadsPanel {...downloadSettings} />,
     network: <NetworkPanel notify={notify} />,
     tools: (
       <>

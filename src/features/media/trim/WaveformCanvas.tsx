@@ -25,6 +25,7 @@ interface Props {
 
 const WAVE_HEIGHT = 156;
 const AXIS_HEIGHT = 20;
+export const WAVEFORM_HEIGHT = WAVE_HEIGHT + AXIS_HEIGHT;
 const HANDLE_GRAB_PX = 10;
 const SNAP_PX = 10;
 const MIN_VIEW_SECS = 1.5;
@@ -90,7 +91,7 @@ export function WaveformCanvas({
     const element = canvas.current;
     if (!element) return;
     const ratio = window.devicePixelRatio || 1;
-    const height = WAVE_HEIGHT + AXIS_HEIGHT;
+    const height = WAVEFORM_HEIGHT;
     element.width = Math.round(width * ratio);
     element.height = Math.round(height * ratio);
     element.style.width = `${width}px`;

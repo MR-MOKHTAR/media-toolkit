@@ -69,7 +69,7 @@ export function Modal({
           className={cn(
             "fixed left-1/2 top-1/2 z-50 flex flex-col",
             wide
-              ? "w-[min(clamp(42rem,58vw,56rem),calc(100vw-2rem))]"
+              ? "w-[min(clamp(44rem,82vw,76rem),calc(100vw-2rem))]"
               : "w-[min(clamp(34rem,46vw,42rem),calc(100vw-2rem))]",
             "max-h-[calc(100vh-3.5rem)]",
             "-translate-x-1/2 -translate-y-1/2",

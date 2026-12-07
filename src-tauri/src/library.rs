@@ -423,3 +423,207 @@ mod tests {
         );
     }
 }
+
+#[derive(serde::Deserialize)]
+pub struct TrackedOutput {
+    path: PathBuf,
+    identity: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+pub struct OutputChange {
+    previous: PathBuf,
+    path: Option<PathBuf>,
+    identity: Option<String>,
+    bytes: u64,
+}
+
+fn file_identity(meta: &std::fs::Metadata) -> Option<String> {
+    let born = meta
+        .created()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|time| time.as_nanos());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(format!(
+            "{}:{}:{}",
+            meta.dev(),
+            meta.ino(),
+            born.unwrap_or_default()
+        ))
+    }
+    #[cfg(not(unix))]
+    born.map(|time| time.to_string())
+}
+
+fn managed_path(root: &std::path::Path, path: &std::path::Path) -> bool {
+    path.parent()
+        .and_then(|p| p.canonicalize().ok())
+        .is_some_and(|parent| parent.starts_with(root))
+}
+
+fn scan_outputs(root: PathBuf, files: Vec<TrackedOutput>) -> Vec<OutputChange> {
+    let Ok(canonical_root) = root.canonicalize() else {
+        return vec![];
+    };
+    let mut changes = Vec::new();
+    let mut missing = Vec::new();
+    for file in files {
+        if !managed_path(&canonical_root, &file.path) {
+            // A renamed parent directory can also move every file below it.
+            if file.path.starts_with(&root)
+                && file.identity.is_some()
+                && file
+                    .path
+                    .parent()
+                    .is_some_and(|dir| matches!(dir.try_exists(), Ok(false)))
+            {
+                missing.push(file);
+            }
+            continue;
+        }
+        match file.path.symlink_metadata() {
+            Ok(meta) if meta.is_file() => {
+                let identity = file_identity(&meta);
+                if file.identity.is_some() && identity != file.identity {
+                    missing.push(file);
+                } else {
+                    changes.push(OutputChange {
+                        previous: file.path.clone(),
+                        path: Some(file.path),
+                        identity,
+                        bytes: meta.len(),
+                    });
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing.push(file),
+            _ => {}
+        }
+    }
+    if missing.is_empty() {
+        return changes;
+    }
+    let mut dirs = vec![root];
+    let mut found = std::collections::HashMap::new();
+    let mut complete = true;
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = dir.read_dir() else {
+            complete = false;
+            continue;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                complete = false;
+                continue;
+            };
+            if entry.file_name() == ".Trash"
+                || entry.file_name().to_string_lossy().starts_with(".Trash-")
+            {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                complete = false;
+                continue;
+            };
+            if meta.is_dir() {
+                dirs.push(entry.path());
+            } else if meta.is_file() {
+                if let Some(id) = file_identity(&meta) {
+                    found
+                        .entry(id)
+                        .and_modify(|v| *v = None)
+                        .or_insert(Some((entry.path(), meta.len())));
+                }
+            }
+        }
+    }
+    for file in missing {
+        let hit = file.identity.as_ref().and_then(|id| found.get(id));
+        if hit == Some(&None) || (!complete && hit.is_none()) {
+            continue;
+        }
+        let matched = hit.and_then(Option::as_ref);
+        changes.push(OutputChange {
+            previous: file.path,
+            path: matched.map(|(path, _)| path.clone()),
+            bytes: matched.map_or(0, |(_, size)| *size),
+            identity: file.identity,
+        });
+    }
+    changes
+}
+
+#[tauri::command]
+pub async fn sync_outputs(
+    app: AppHandle,
+    files: Vec<TrackedOutput>,
+) -> Result<Vec<OutputChange>, String> {
+    let root = root_from(&app, &settings::load(&app));
+    tokio::task::spawn_blocking(move || scan_outputs(root, files))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn trash_output(app: AppHandle, path: PathBuf, identity: String) -> Result<(), String> {
+    let root = root_from(&app, &settings::load(&app))
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
+        if !managed_path(&root, &path) || !meta.is_file() || file_identity(&meta) != Some(identity)
+        {
+            return Err("Output changed".to_string());
+        }
+        trash::delete(path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+
+    #[test]
+    fn tracks_only_library_outputs_across_moves_and_deletion() {
+        let root = std::env::temp_dir().join(format!("mt-sync-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let old = root.join("old.mp4");
+        std::fs::write(&old, b"video").unwrap();
+        let initial = scan_outputs(
+            root.clone(),
+            vec![TrackedOutput {
+                path: old.clone(),
+                identity: None,
+            }],
+        );
+        let identity = initial[0].identity.clone().unwrap();
+        let tracked = |path| TrackedOutput {
+            path,
+            identity: Some(identity.clone()),
+        };
+        let folder = root.join("playlist");
+        std::fs::create_dir(&folder).unwrap();
+        let new = folder.join("renamed.mp4");
+        std::fs::rename(&old, &new).unwrap();
+        std::fs::write(&old, b"replacement").unwrap();
+        let moved = scan_outputs(root.clone(), vec![tracked(old.clone())]);
+        assert_eq!(moved[0].path.as_ref(), Some(&new));
+        assert_eq!(moved[0].bytes, 5);
+        std::fs::remove_file(&new).unwrap();
+        let deleted = scan_outputs(root.clone(), vec![tracked(new)]);
+        assert!(deleted[0].path.is_none());
+        assert!(scan_outputs(
+            root.clone(),
+            vec![tracked(std::env::current_exe().unwrap())]
+        )
+        .is_empty());
+        std::fs::remove_file(old).unwrap();
+        std::fs::remove_dir(folder).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+}

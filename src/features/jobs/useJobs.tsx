@@ -176,6 +176,41 @@ export function JobsProvider({
   const stateRef = useRef(state);
   stateRef.current = state;
 
+  const completedCount = state.order.filter((id) => state.byId[id].state === "completed").length;
+  useEffect(() => {
+    if (!completedCount) return;
+    let disposed = false;
+    let busy = false;
+    const refresh = async () => {
+      if (busy) return;
+      const jobs = selectJobs(stateRef.current).filter((job) => job.state === "completed" && job.outputPath);
+      busy = true;
+      try {
+        const changes = await ipc.syncOutputs(jobs.map((job) => ({
+          path: job.outputPath!, identity: job.outputIdentity,
+        })));
+        if (disposed) return;
+        const byPath = new Map(changes.map((change) => [change.previous, change]));
+        for (const job of jobs) {
+          const change = byPath.get(job.outputPath!);
+          if (change) dispatch({ type: "output", id: job.id, ...change });
+        }
+      } catch {
+        // Keep history intact while the filesystem or bridge is unavailable.
+      } finally {
+        busy = false;
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 3000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [completedCount]);
+
   // Persist without making every progress tick write to localStorage.
   useEffect(() => {
     const timer = setInterval(() => saveJobs(stateRef.current), 2000);
@@ -789,7 +824,22 @@ export function JobsProvider({
       cancelAll,
       retry,
       retryFailed,
-      remove: (id) => {
+      remove: async (id) => {
+        const job = stateRef.current.byId[id];
+        if (job?.state === "completed" && job.outputPath) {
+          try {
+            const [file] = await ipc.syncOutputs([{ path: job.outputPath, identity: job.outputIdentity }]);
+            if (file?.path && file.identity) {
+              if (!(await ipc.confirmRemoval(t("trash_output_confirm", { path: file.path })))) return;
+              await ipc.trashOutput(file.path, file.identity);
+            } else if (!(await ipc.confirmRemoval(t("remove_history_only")))) {
+              return;
+            }
+          } catch {
+            notify("error", t("trash_output_failed"));
+            return;
+          }
+        }
         if (startingRef.current.has(id)) removedWhileStartingRef.current.add(id);
         dispatch({ type: "remove", id });
       },
@@ -800,6 +850,8 @@ export function JobsProvider({
     }),
     [
       state,
+      notify,
+      t,
       beginJob,
       discardJob,
       startDownload,

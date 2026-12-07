@@ -501,22 +501,6 @@ function JobCardComponent({
             <X size={16} />
           </IconButton>
         ) : (
-          // Inline, not behind a `...` menu.
-          //
-          // It was in a menu on the argument that a bin icon beside the folder
-          // icon puts the irreversible action next to the common one. That
-          // argument assumed the wrong thing about this button: it removes the
-          // row from the history list -- see the `remove` case in jobsReducer
-          // -- and touches no file at all. Nothing here is irreversible enough
-          // to be worth a menu that costs a click on every row, holds exactly
-          // one item, and is drawn as three dots that say nothing about what is
-          // inside it.
-          //
-          // The separation the menu was providing is kept, cheaply: `ms-1` and
-          // the muted-until-hover `dangerGhost` treatment, which is the same
-          // pairing the cancel X uses in this exact slot while a job runs. The
-          // two never appear together, so the trailing control of this card is
-          // always the one that ends the job, at one position, in one colour.
           <IconButton
             variant="dangerGhost"
             label={t("remove")}

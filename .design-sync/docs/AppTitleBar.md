@@ -2,12 +2,14 @@
 category: Layout
 ---
 
-The 44px window chrome: app name, drag region, and the minimise / maximise /
-close controls. It is the first child of the app column and appears on every
-screen.
+The 44px title bar contains the app name, drag region, theme button, and window
+controls. It appears at the top of the app column on every screen.
 
 ```jsx
 <AppTitleBar
+  showTitle={sidebarCollapsed}
+  darkMode={darkMode}
+  onToggleTheme={toggleDarkMode}
   isMaximized={isMaximized}
   onMinimize={minimize}
   onToggleMaximize={toggleMaximize}
@@ -15,18 +17,13 @@ screen.
 />
 ```
 
-The title is the app name and never changes. Which screen you are on is
-`AppSidebar`'s job, and it answers that by highlighting a row — do not pass a
-screen title through here, and do not add navigation, settings or theme controls
-to it. Everything that has tried to live in this bar has moved out.
+`showTitle` displays the app name when the sidebar is collapsed. The theme
+button switches between light and dark themes. A divider separates it from the
+minimise, maximise, and close controls.
 
-`isMaximized` only swaps the middle control's label and tooltip between
-"maximize" and "restore"; the glyph is the same either way.
+`isMaximized` switches the middle window control between maximise and restore.
 
-Its `dir` is pinned to `ltr` on purpose and does **not** follow the language:
-window controls are chrome, and every desktop puts them on the same side
-regardless of text direction. The app name inside still shapes in its own
-direction. `AppSidebar` below it deliberately does flip — that one is content.
+The title bar follows the app's text direction.
 
 The drag region is a dedicated element inside the bar. If you build custom
 chrome, keep the draggable area separate from the controls — marking a container

@@ -81,6 +81,20 @@ export function looksLikeUrl(raw: string): boolean {
   return firstUrlIn(raw) !== null;
 }
 
+/** The YouTube hostname of a normalized link, including share and embed URLs. */
+export function youtubeHost(link: string): string | null {
+  try {
+    const url = new URL(link);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    const host = url.hostname.replace(/\.$/, "");
+    return host === "youtu.be" || /(^|\.)youtube(?:-nocookie)?\.com$/.test(host)
+      ? host
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Drops the punctuation a link picked up from the prose around it.
  *

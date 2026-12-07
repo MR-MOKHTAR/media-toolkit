@@ -11,7 +11,7 @@ const { DesignSystemProvider, AppTitleBar, AppSidebar } = window.DownloaderDS;
 
 <DesignSystemProvider>
   <div className="flex h-full flex-col bg-canvas">
-    <AppTitleBar isMaximized={false} onMinimize={fn} onToggleMaximize={fn} onClose={fn} />
+    <AppTitleBar showTitle darkMode={false} onToggleTheme={fn} isMaximized={false} onMinimize={fn} onToggleMaximize={fn} onClose={fn} />
     <div className="flex min-h-0 flex-1">
       <AppSidebar isRtl={false} />
       <main className="min-w-0 flex-1 overflow-y-auto p-6">{/* screen */}</main>

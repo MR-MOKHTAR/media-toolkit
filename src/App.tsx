@@ -9,6 +9,7 @@ import { StatusBar } from "./components/layout/StatusBar";
 import { OfflineBanner } from "./components/feedback/OfflineBanner";
 import { Toast } from "./components/feedback/Toast";
 import { DownloadForm } from "./features/downloads/DownloadForm";
+import { useDownloadSettings } from "./features/downloads/useDownloadSettings";
 import { JobsScreen } from "./features/jobs/JobsScreen";
 import { JobsProvider } from "./features/jobs/useJobs";
 import { MediaToolForm } from "./features/media/components/MediaToolForm";
@@ -39,6 +40,7 @@ function Shell({ toasts, notify, dismiss, hold }: ReturnType<typeof useToast>) {
     setEffects,
   } = useAppPreferences();
   const isOnline = useNetworkStatus();
+  const downloadSettings = useDownloadSettings();
   const { isMaximized, minimize, toggleMaximize, close } = useWindowControls();
   const isRtl = language === "fa" || language === "ar";
   const { collapsed, toggle: toggleSidebar, collapse: collapseSidebar } = useSidebarCollapsed();
@@ -71,6 +73,8 @@ function Shell({ toasts, notify, dismiss, hold }: ReturnType<typeof useToast>) {
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <AppTitleBar
               showTitle={collapsed}
+              darkMode={darkMode}
+              onToggleTheme={toggleDarkMode}
               isMaximized={isMaximized}
               onMinimize={minimize}
               onToggleMaximize={toggleMaximize}
@@ -86,6 +90,7 @@ function Shell({ toasts, notify, dismiss, hold }: ReturnType<typeof useToast>) {
                     route.name === "download" ? (
                       <DownloadForm
                         key={`download:${route.link ?? ""}`}
+                        downloadSettings={downloadSettings}
                         initialUrl={route.link}
                         isOnline={isOnline}
                         notify={notify}
@@ -114,8 +119,7 @@ function Shell({ toasts, notify, dismiss, hold }: ReturnType<typeof useToast>) {
           <SettingsScreen
             open={settingsOpen}
             onClose={closeSettings}
-            darkMode={darkMode}
-            onToggleTheme={toggleDarkMode}
+            downloadSettings={downloadSettings}
             language={language}
             onLanguageChange={setLanguage}
             effects={effects}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Loader2, Moon, RefreshCw, Sun } from "lucide-react";
+import { Loader2, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "../../components/ui/Button";
@@ -17,8 +17,6 @@ import * as ipc from "../../lib/ipc";
 import type { TraySettings } from "../jobs/types";
 
 interface Props {
-  darkMode: boolean;
-  onToggleTheme: () => void;
   language: AppLanguage;
   onLanguageChange: (language: AppLanguage) => void;
   effects: EffectsLevel;
@@ -26,8 +24,6 @@ interface Props {
 }
 
 export function GeneralPanel({
-  darkMode,
-  onToggleTheme,
   language,
   onLanguageChange,
   effects,
@@ -62,21 +58,6 @@ export function GeneralPanel({
 
   return (
     <>
-      <section className="flex flex-col gap-2">
-        <SectionLabel>{t("appearance")}</SectionLabel>
-        <Segmented
-          label={t("appearance")}
-          value={darkMode ? "dark" : "light"}
-          onChange={(value) => {
-            if ((value === "dark") !== darkMode) onToggleTheme();
-          }}
-          options={[
-            { value: "light", label: t("theme_light"), icon: <Sun size={16} /> },
-            { value: "dark", label: t("theme_dark"), icon: <Moon size={16} /> },
-          ]}
-        />
-      </section>
-
       <section className="flex flex-col gap-2">
         <SectionLabel>{t("language")}</SectionLabel>
         <Segmented

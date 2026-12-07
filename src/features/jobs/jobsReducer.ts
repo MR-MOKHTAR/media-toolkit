@@ -32,6 +32,7 @@ export interface JobsState {
 }
 
 export type JobsAction =
+  | { type: "output"; id: string; previous: string; path: string | null; identity: string | null; bytes: number }
   | { type: "added"; job: Job }
   /** The real job, in the place its pending row was holding. */
   | { type: "started"; placeholderId: string; job: Job }
@@ -331,6 +332,24 @@ export function jobsReducer(state: JobsState, action: JobsAction): JobsState {
 
     case "select":
       return { ...state, selectedId: action.id };
+
+    case "output": {
+      const job = state.byId[action.id];
+      if (job?.state !== "completed" || job.outputPath !== action.previous) return state;
+      if (!action.path) return jobsReducer(state, { type: "remove", id: job.id });
+      const identity = action.identity ?? undefined;
+      if (job.outputPath === action.path && job.outputIdentity === identity &&
+          job.bytes === action.bytes && job.totalBytes === action.bytes) return state;
+      return patch(state, job.id, {
+        outputPath: action.path,
+        outputIdentity: identity,
+        bytes: action.bytes,
+        totalBytes: action.bytes,
+        ...(action.path !== action.previous
+          ? { title: fileNameOf(action.path), fileKind: fileKindOf(action.path) }
+          : {}),
+      });
+    }
 
     case "remove": {
       const job = state.byId[action.id];

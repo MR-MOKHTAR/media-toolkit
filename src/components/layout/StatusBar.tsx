@@ -2,7 +2,6 @@ import { useId, useRef, type ReactNode } from "react";
 import { Activity, AlertCircle, ArrowDownToLine, Gauge, Loader2, Radar, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { useNavigation } from "../../app/navigation";
 import { bitRateParts, formatCount, speedParts } from "../../lib/format";
 import { useSpeedMonitor } from "../../features/downloads/useSpeedMonitor";
 import { jobsOfKind } from "../../features/jobs/selectors";
@@ -16,15 +15,10 @@ export function StatusBar({
   isOnline: boolean;
   language: string;
 }) {
-  const { route } = useNavigation();
   const { jobs } = useJobs();
   const downloads = jobsOfKind(jobs, "download");
 
-  const monitor = useSpeedMonitor({
-    jobs: downloads,
-    isOnline,
-    enabled: route.name === "download",
-  });
+  const monitor = useSpeedMonitor({ jobs: downloads });
 
   return (
     <footer className="glass-chrome grid h-7 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 border-t px-3 text-xs leading-none text-fg-muted">
@@ -78,7 +72,7 @@ function Now({ monitor, language }: { monitor: Monitor; language: string }) {
       ) : failed ? (
         <span className="flex items-center gap-1.5 text-danger-text" role="status">
           <AlertCircle size={13} className="shrink-0" />
-          {t("error_network")}
+          {t("speed_test_failed")}
         </span>
       ) : null}
     </div>
@@ -95,7 +89,7 @@ function Line({
   language: string;
 }) {
   const { t } = useTranslation();
-  const { result, downloading, testing, run } = monitor;
+  const { result, downloading, testing, failed, run } = monitor;
 
   return (
     <div className="flex items-center gap-x-4">
@@ -118,7 +112,7 @@ function Line({
         disabled={!isOnline || downloading || testing}
         icon={<Zap size={13} />}
       >
-        {t(result ? "speed_test_again" : "speed_test")}
+        {t(result || failed ? "speed_test_again" : "speed_test")}
       </ToolbarButton>
     </div>
   );

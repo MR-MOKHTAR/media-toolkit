@@ -2,25 +2,24 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Captions, Check, Clock3 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { SectionLabel } from "../../../components/ui/Card";
+import { Field, SectionLabel } from "../../../components/ui/Card";
 import { CheckRow } from "../../../components/ui/CheckRow";
 import { Disclosure } from "../../../components/ui/Disclosure";
 import { Segmented } from "../../../components/ui/Segmented";
+import { Select } from "../../../components/ui/Select";
 import { TextInput } from "../../../components/ui/TextInput";
 import { cn } from "../../../lib/cn";
 import { formatBytes } from "../../../lib/format";
 import type { MediaSummary } from "../../jobs/types";
 import {
   audioSizeBytes,
-  bestHeightLabel,
   clockOf,
-  effectiveQuality,
-  qualityChoices,
   secondsOf,
   videoSize,
 } from "../downloadChoices";
 import {
   AUDIO_FORMATS,
+  QUALITIES,
   qualityLabel,
   type DownloadSettings,
 } from "../useDownloadSettings";
@@ -39,36 +38,24 @@ export function VideoQualityPicker({
   language: string;
 }) {
   const { t } = useTranslation();
-  const choices = qualityChoices(summary);
-  const chosen = effectiveQuality(summary, settings.quality);
-
-  if (choices.length <= 1 && choices[0] === "best") {
-    return null;
-  }
+  const size = videoSize(summary, settings.quality, settings.codec);
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <SectionLabel>{t("video_quality")}</SectionLabel>
-      <Segmented
-        label={t("video_quality")}
-        value={chosen}
-        onChange={(quality) => update("quality", quality as DownloadSettings["quality"])}
-        options={choices.map((value) => {
-          const size = videoSize(summary, value, settings.codec);
-          const topLabel = value === "best" ? bestHeightLabel(summary) : null;
-          return {
-            value,
-            label:
-              value === "best"
-                ? topLabel
-                  ? `${t("quality_best_short")} (${topLabel})`
-                  : t("quality_best_short")
-                : qualityLabel(value, ""),
-            hint: size ? `≈ ${formatBytes(size, language)}` : undefined,
-          };
-        })}
+    <Field
+      label={t("video_quality")}
+      htmlFor="download-video-quality"
+      hint={size ? <bdi>≈ {formatBytes(size, language)}</bdi> : undefined}
+    >
+      <Select
+        id="download-video-quality"
+        value={settings.quality}
+        onChange={(quality) => update("quality", quality)}
+        options={QUALITIES.map((value) => ({
+          value,
+          label: qualityLabel(value, t("quality_best_short")),
+        }))}
       />
-    </div>
+    </Field>
   );
 }
 

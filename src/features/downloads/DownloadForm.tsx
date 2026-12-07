@@ -33,7 +33,7 @@ import {
 } from "../../lib/fileKind";
 import * as ipc from "../../lib/ipc";
 import { formatBytes, formatCount, formatDuration } from "../../lib/format";
-import { allUrlsIn, firstUrlIn, looksLikeUrl, normalizeUrl } from "../../lib/url";
+import { allUrlsIn, firstUrlIn, looksLikeUrl, normalizeUrl, youtubeHost } from "../../lib/url";
 import type { ToastType } from "../../types/feedback";
 import {
   OutputFolderRow,
@@ -42,23 +42,24 @@ import {
 import type { PlaylistListing, UrlInfo } from "../jobs/types";
 import { describeWhen, nextOccurrence } from "../jobs/when";
 import { useDownloadForm, type PlaylistChoice } from "./useDownloadForm";
-import { useDownloadSettings } from "./useDownloadSettings";
-import { effectiveQuality, secondsOf } from "./downloadChoices";
+import type { useDownloadSettings } from "./useDownloadSettings";
+import { secondsOf } from "./downloadChoices";
 import { AudioFormatPicker, MoreOptions, VideoQualityPicker } from "./components/MediaChoices";
 import { PlaylistPicker } from "./components/PlaylistPicker";
 
 interface Props {
+  downloadSettings: ReturnType<typeof useDownloadSettings>;
   initialUrl?: string;
   isOnline: boolean;
   notify: (type: ToastType, message: string) => void;
   onDone: () => void;
 }
 
-export function DownloadForm({ initialUrl, isOnline, notify, onDone }: Props) {
+export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, onDone }: Props) {
   const { t, i18n } = useTranslation();
   const isRtl = i18n.dir() === "rtl";
   const [url, setUrl] = useState(initialUrl ?? "");
-  const { settings, update } = useDownloadSettings();
+  const { settings, update } = downloadSettings;
   const [typeOverride, setTypeOverride] = useState<"video" | "audio" | null>(null);
   const [probe, setProbe] = useState<{ url: string; info: UrlInfo | null } | null>(null);
   const [probing, setProbing] = useState(false);
@@ -69,10 +70,14 @@ export function DownloadForm({ initialUrl, isOnline, notify, onDone }: Props) {
   urlRef.current = url;
 
   const link = normalizeUrl(url);
+  const validLink = looksLikeUrl(link);
   const links = allUrlsIn(url);
   const batch = links.length > 1;
-  const info = !batch && probe?.url === link ? probe.info : null;
-  const probeFailed = !batch && probe?.url === link && probe.info === null;
+  const linkProbe = !batch && probe?.url === link ? probe : null;
+  const info = linkProbe?.info ?? null;
+  const probeFailed = linkProbe !== null && info === null;
+  const optionsReady = batch || linkProbe !== null;
+  const youtube = batch ? null : youtubeHost(link);
 
   const isFile = info?.kind === "file";
   const fileKind: FileKind | null = info && isFile
@@ -80,8 +85,9 @@ export function DownloadForm({ initialUrl, isOnline, notify, onDone }: Props) {
     : null;
 
   const summary = info?.media ?? null;
+  const suggestsAudio = youtube ? youtube === "music.youtube.com" : summary?.suggestsAudio;
   const mediaType: "video" | "audio" =
-    typeOverride ?? (summary?.suggestsAudio ? "audio" : settings.mediaType);
+    typeOverride ?? (suggestsAudio ? "audio" : settings.mediaType);
   useEffect(() => setTypeOverride(null), [link]);
   const setMediaType = (value: "video" | "audio") => {
     setTypeOverride(value);
@@ -154,10 +160,8 @@ export function DownloadForm({ initialUrl, isOnline, notify, onDone }: Props) {
   }, [filledFromClipboard]);
 
   useEffect(() => {
-    if (batch || !looksLikeUrl(link) || !isOnline) {
-      setProbe(null);
-      return;
-    }
+    setProbe(null);
+    if (batch || !validLink || !isOnline) return;
     let cancelled = false;
     setProbing(true);
     const timer = setTimeout(() => {
@@ -173,7 +177,7 @@ export function DownloadForm({ initialUrl, isOnline, notify, onDone }: Props) {
       clearTimeout(timer);
       setProbing(false);
     };
-  }, [batch, link, isOnline, settings.cookiesFrom]);
+  }, [batch, link, validLink, isOnline, settings.cookiesFrom]);
 
   const sectionRange = (() => {
     if (!section || mediaType !== "video") return null;
@@ -186,7 +190,8 @@ export function DownloadForm({ initialUrl, isOnline, notify, onDone }: Props) {
   const sectionValid = sectionRange !== undefined;
 
   const canSubmit =
-    looksLikeUrl(link) &&
+    validLink &&
+    optionsReady &&
     Boolean(savePath) &&
     isOnline &&
     !starting &&
@@ -209,7 +214,7 @@ export function DownloadForm({ initialUrl, isOnline, notify, onDone }: Props) {
         url: link,
         mediaType,
         video: {
-          quality: effectiveQuality(summary, settings.quality),
+          quality: settings.quality,
           codec: "auto",
           container: "mp4",
         },
@@ -245,7 +250,7 @@ export function DownloadForm({ initialUrl, isOnline, notify, onDone }: Props) {
   const folderControl = (
     <OutputFolderRow
       folder={savePath}
-      label={autoFolder && looksLikeUrl(link) ? t("save_auto_by_type") : undefined}
+      label={autoFolder && validLink ? t("save_auto_by_type") : undefined}
       onChoose={selectFolder}
     />
   );
@@ -266,7 +271,7 @@ export function DownloadForm({ initialUrl, isOnline, notify, onDone }: Props) {
       onOpenChange={(open) => {
         if (!open) onDone();
       }}
-      keepOnOutsideClick={looksLikeUrl(link)}
+      keepOnOutsideClick={validLink}
       title={t("tool_download")}
       footer={
         <RunButton
@@ -366,7 +371,7 @@ export function DownloadForm({ initialUrl, isOnline, notify, onDone }: Props) {
       )}
       {!info && !probing && probeFailed && <UnknownLinkPreview link={link} />}
 
-      {looksLikeUrl(link) && !batch && !info && !probeFailed && isOnline && (
+      {validLink && !optionsReady && isOnline && (
         <p className="flex items-center gap-1.5 text-xs text-fg-muted" role="status">
           {probing ? (
             <Loader2 size={12} className="shrink-0 animate-spin" />
@@ -375,6 +380,38 @@ export function DownloadForm({ initialUrl, isOnline, notify, onDone }: Props) {
           )}
           {t("download_detecting")}
         </p>
+      )}
+
+      {validLink && !isFile && (youtube || optionsReady) && (
+        <div className="flex flex-col gap-1.5">
+          <SectionLabel>{t("download_as")}</SectionLabel>
+          <Segmented
+            label={t("download_as")}
+            value={mediaType}
+            onChange={setMediaType}
+            options={[
+              {
+                value: "video",
+                label: t("download_type_video"),
+                icon: <Video size={16} />,
+              },
+              {
+                value: "audio",
+                label: t("download_type_audio"),
+                icon: <Music2 size={16} />,
+              },
+            ]}
+          />
+        </div>
+      )}
+
+      {validLink && !isFile && mediaType === "video" && (youtube || optionsReady) && (
+        <VideoQualityPicker
+          summary={summary}
+          settings={settings}
+          update={update}
+          language={i18n.language}
+        />
       )}
 
       {isFile ? (
@@ -391,38 +428,9 @@ export function DownloadForm({ initialUrl, isOnline, notify, onDone }: Props) {
           </Disclosure>
         </>
       ) : (
-        looksLikeUrl(link) &&
-        (batch || info || probeFailed) && (
+        validLink && optionsReady && (
           <>
-            <div className="flex flex-col gap-1.5">
-              <SectionLabel>{t("download_as")}</SectionLabel>
-              <Segmented
-                label={t("download_as")}
-                value={mediaType}
-                onChange={setMediaType}
-                options={[
-                  {
-                    value: "video",
-                    label: t("download_type_video"),
-                    icon: <Video size={16} />,
-                  },
-                  {
-                    value: "audio",
-                    label: t("download_type_audio"),
-                    icon: <Music2 size={16} />,
-                  },
-                ]}
-              />
-            </div>
-
-            {mediaType === "video" ? (
-              <VideoQualityPicker
-                summary={summary}
-                settings={settings}
-                update={update}
-                language={i18n.language}
-              />
-            ) : (
+            {mediaType === "audio" && (
               <AudioFormatPicker
                 summary={summary}
                 durationSecs={info?.durationSecs ?? null}

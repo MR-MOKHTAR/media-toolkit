@@ -10,7 +10,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { open } from "@tauri-apps/plugin-dialog";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import {
   check,
@@ -66,6 +66,21 @@ export const updateYtdlp = () => invoke<UpdateResult>("update_ytdlp");
 /** The folder for one kind of result, created on the way out. */
 export const getLibraryFolder = (slot: LibrarySlot) =>
   invoke<string>("library_folder", { slot });
+
+export interface OutputChange {
+  previous: string;
+  path: string | null;
+  identity: string | null;
+  bytes: number;
+}
+
+export const syncOutputs = (files: { path: string; identity?: string }[]) =>
+  invoke<OutputChange[]>("sync_outputs", { files });
+
+export const confirmRemoval = (message: string) => ask(message, { kind: "warning" });
+
+export const trashOutput = (path: string, identity: string) =>
+  invoke<void>("trash_output", { path, identity });
 
 export const getLibraryInfo = () => invoke<LibraryInfo>("library_info");
 

@@ -114,6 +114,7 @@ export interface Job {
   /** Input path or source URL. */
   source: string;
   outputPath?: string;
+  outputIdentity?: string;
   /** Everything needed to run this download again, kept so a failed or
    *  interrupted one has a button rather than a note telling the user to paste
    *  the link a second time. Downloads only: a media job's input is a file on

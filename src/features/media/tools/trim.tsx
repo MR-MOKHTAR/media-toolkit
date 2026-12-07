@@ -13,14 +13,13 @@ import { useTranslation } from "react-i18next";
 import { CheckRow } from "../../../components/ui/CheckRow";
 import { Disclosure } from "../../../components/ui/Disclosure";
 import { Segmented } from "../../../components/ui/Segmented";
-import { TextInput } from "../../../components/ui/TextInput";
+import { TimeField } from "../components/TimeField";
 import { cn } from "../../../lib/cn";
 import {
   formatCount,
   formatPercent,
   formatPreciseTimecode,
   formatTimecode,
-  parseTimecode,
 } from "../../../lib/format";
 import * as ipc from "../../../lib/ipc";
 import { extensionOf } from "../../../lib/mediaKind";
@@ -31,7 +30,7 @@ import type {
 import { RangeSlider } from "../components/RangeSlider";
 import { detectSilences, keepSegments, trimmedEnds } from "../trim/silence";
 import { useAudioAnalysis } from "../trim/useAudioAnalysis";
-import { WaveformCanvas } from "../trim/WaveformCanvas";
+import { WaveformCanvas, WAVEFORM_HEIGHT } from "../trim/WaveformCanvas";
 import { detailKey } from "../../jobs/detail";
 import { defaultOutputName } from "../useMediaJob";
 
@@ -190,7 +189,7 @@ function TrimControls({ path, info, state, setState, folderRow }: MediaToolConte
 
   if (!hasAudio || error) {
     return (
-      <div className="flex flex-col gap-3.5">
+      <div className="flex w-full min-w-0 flex-col gap-3.5">
         {error && <p className="text-xs text-warning-text">{t("trim_analysis_failed")}</p>}
         <RangeSlider
           durationSecs={duration}
@@ -210,136 +209,138 @@ function TrimControls({ path, info, state, setState, folderRow }: MediaToolConte
   const removedSilences = silences.length;
 
   return (
-    <div className="flex flex-col gap-3.5">
+    <div className="flex w-full min-w-0 flex-col gap-3.5">
       {src && (
         // eslint-disable-next-line jsx-a11y/media-has-caption
         <audio ref={setAudioEl} src={src} preload="auto" onError={onAudioError} className="hidden" />
       )}
 
-      {loading || !analysis ? (
-        <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-soft p-3.5" role="status">
-          <span className="flex items-center gap-2 text-sm text-fg-soft">
-            <Loader2 size={15} className="shrink-0 animate-spin text-accent" />
-            {t("trim_analyzing")}
-            <span className="ms-auto text-xs text-fg-muted tnum">
-              {formatPercent(progress, i18n.language)}
+      <Segmented
+        label={t("trim_mode")}
+        value={state.mode}
+        onChange={(mode) => set({ mode })}
+        options={[
+          { value: "range" as const, label: t("trim_mode_range"), icon: <Scissors size={15} /> },
+          { value: "silences" as const, label: t("trim_mode_silences"), icon: <WandSparkles size={15} /> },
+        ]}
+      />
+
+      <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface-soft p-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <ToolButton
+            onClick={togglePlay}
+            disabled={!src || !analysis}
+            label={playing ? t("trim_pause") : state.mode === "range" ? t("trim_play_selection") : t("trim_play")}
+            primary
+          >
+            {playing ? <Pause size={14} /> : <Play size={14} />}
+          </ToolButton>
+          <ToolButton disabled={!analysis} onClick={() => zoom(0.5)} label={t("trim_zoom_in")}>
+            <ZoomIn size={14} />
+          </ToolButton>
+          <ToolButton
+            onClick={() => zoom(2)}
+            label={t("trim_zoom_out")}
+            disabled={!analysis || view.to - view.from >= total - 0.01}
+          >
+            <ZoomOut size={14} />
+          </ToolButton>
+          {state.mode === "range" && silences.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const { start, end } = trimmedEnds(silences, total);
+                set({ start, end });
+              }}
+              className="ms-auto flex h-8 items-center gap-1.5 rounded-md border border-accent-line bg-accent-soft px-2.5 text-xs font-medium text-accent transition-colors hover:opacity-90"
+            >
+              <WandSparkles size={13} />
+              {t("trim_cut_silent_ends")}
+            </button>
+          )}
+        </div>
+
+        {loading || !analysis ? (
+          <div className="flex w-full flex-col justify-center gap-2" style={{ height: WAVEFORM_HEIGHT }} role="status">
+            <span className="flex items-center gap-2 text-sm text-fg-soft">
+              <Loader2 size={15} className="shrink-0 animate-spin text-accent" />
+              {t("trim_analyzing")}
+              <span className="ms-auto text-xs text-fg-muted tnum">
+                {formatPercent(progress, i18n.language)}
+              </span>
+            </span>
+            <div dir="ltr" className="h-1.5 overflow-hidden rounded-full bg-line">
+              <div
+                className="h-full rounded-full bg-accent transition-[width] duration-150"
+                style={{ width: `${Math.max(3, progress)}%` }}
+              />
+            </div>
+          </div>
+        ) : (
+          <WaveformCanvas
+            analysis={analysis}
+            mode={state.mode}
+            start={state.start}
+            end={state.end}
+            onRangeChange={setRange}
+            silences={silences}
+            keep={keep}
+            thresholdDb={thresholdDb}
+            snap
+            audio={audioEl}
+            onSeek={seek}
+            view={view}
+            onViewChange={setView}
+          />
+        )}
+      </div>
+
+      {state.mode === "range" ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <TimeField
+            label={t("trim_start")}
+            value={state.start}
+            min={0}
+            max={Math.max(0, state.end - 0.05)}
+            onCommit={(start) => setRange(Math.min(start, state.end - 0.05), state.end)}
+          />
+          <span className="text-sm text-fg-muted">
+            {t("trim_length")}{" "}
+            <span dir="ltr" className="font-medium text-fg tnum">
+              {formatPreciseTimecode(resultSecs)}
             </span>
           </span>
-          <div dir="ltr" className="h-1.5 overflow-hidden rounded-full bg-line">
-            <div
-              className="h-full rounded-full bg-accent transition-[width] duration-150"
-              style={{ width: `${Math.max(3, progress)}%` }}
-            />
-          </div>
+          <TimeField
+            label={t("trim_end")}
+            value={state.end}
+            min={Math.min(total, state.start + 0.05)}
+            max={total}
+            onCommit={(end) => setRange(state.start, Math.max(end, state.start + 0.05))}
+          />
         </div>
       ) : (
-        <>
+        <div className="flex flex-col gap-2.5">
           <Segmented
-            label={t("trim_mode")}
-            value={state.mode}
-            onChange={(mode) => set({ mode })}
+            label={t("trim_threshold")}
+            value={state.sensitivity}
+            onChange={(sensitivity) => set({ sensitivity })}
             options={[
-              { value: "range" as const, label: t("trim_mode_range"), icon: <Scissors size={15} /> },
-              { value: "silences" as const, label: t("trim_mode_silences"), icon: <WandSparkles size={15} /> },
+              { value: "strict" as const, label: t("trim_threshold_strict") },
+              { value: "balanced" as const, label: t("compress_balanced") },
+              { value: "loose" as const, label: t("trim_threshold_loose") },
             ]}
           />
-
-          <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface-soft p-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <ToolButton
-                onClick={togglePlay}
-                disabled={!src}
-                label={playing ? t("trim_pause") : state.mode === "range" ? t("trim_play_selection") : t("trim_play")}
-                primary
-              >
-                {playing ? <Pause size={14} /> : <Play size={14} />}
-              </ToolButton>
-              <ToolButton onClick={() => zoom(0.5)} label={t("trim_zoom_in")}>
-                <ZoomIn size={14} />
-              </ToolButton>
-              <ToolButton
-                onClick={() => zoom(2)}
-                label={t("trim_zoom_out")}
-                disabled={view.to - view.from >= total - 0.01}
-              >
-                <ZoomOut size={14} />
-              </ToolButton>
-              {state.mode === "range" && silences.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const { start, end } = trimmedEnds(silences, total);
-                    set({ start, end });
-                  }}
-                  className="ms-auto flex h-8 items-center gap-1.5 rounded-md border border-accent-line bg-accent-soft px-2.5 text-xs font-medium text-accent transition-colors hover:opacity-90"
-                >
-                  <WandSparkles size={13} />
-                  {t("trim_cut_silent_ends")}
-                </button>
-              )}
-            </div>
-
-            <WaveformCanvas
-              analysis={analysis}
-              mode={state.mode}
-              start={state.start}
-              end={state.end}
-              onRangeChange={setRange}
-              silences={silences}
-              keep={keep}
-              thresholdDb={thresholdDb}
-              snap
-              audio={audioEl}
-              onSeek={seek}
-              view={view}
-              onViewChange={setView}
-            />
-          </div>
-
-          {state.mode === "range" ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <TimeField
-                label={t("trim_start")}
-                value={state.start}
-                onCommit={(start) => setRange(Math.min(start, state.end - 0.05), state.end)}
-              />
-              <span className="text-sm text-fg-muted">
-                {t("trim_length")}{" "}
-                <span dir="ltr" className="font-medium text-fg tnum">
-                  {formatPreciseTimecode(resultSecs)}
-                </span>
-              </span>
-              <TimeField
-                label={t("trim_end")}
-                value={state.end}
-                onCommit={(end) => setRange(state.start, Math.max(end, state.start + 0.05))}
-              />
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2.5">
-              <Segmented
-                label={t("trim_threshold")}
-                value={state.sensitivity}
-                onChange={(sensitivity) => set({ sensitivity })}
-                options={[
-                  { value: "strict" as const, label: t("trim_threshold_strict") },
-                  { value: "balanced" as const, label: t("compress_balanced") },
-                  { value: "loose" as const, label: t("trim_threshold_loose") },
-                ]}
-              />
-              <p className="text-xs text-fg-muted">
-                {t("trim_silences_summary", {
-                  silences: formatCount(removedSilences, i18n.language),
-                  result: formatTimecode(resultSecs),
-                  saved: formatPercent(total > 0 ? (1 - resultSecs / total) * 100 : 0, i18n.language),
-                })}
-              </p>
-            </div>
-          )}
-
-          {moreDisclosure}
-        </>
+          <p className="text-xs text-fg-muted">
+            {t("trim_silences_summary", {
+              silences: formatCount(removedSilences, i18n.language),
+              result: formatTimecode(resultSecs),
+              saved: formatPercent(total > 0 ? (1 - resultSecs / total) * 100 : 0, i18n.language),
+            })}
+          </p>
+        </div>
       )}
+
+      {moreDisclosure}
     </div>
   );
 }
@@ -378,46 +379,6 @@ function ToolButton({
   );
 }
 
-function TimeField({
-  label,
-  value,
-  onCommit,
-}: {
-  label: string;
-  value: number;
-  onCommit: (seconds: number) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const text = draft ?? formatPreciseTimecode(value);
-  const commit = () => {
-    const parsed = parseTimecode(text);
-    if (parsed !== null) onCommit(parsed);
-    setDraft(null);
-  };
-  return (
-    <label className="flex items-center gap-2 text-xs text-fg-muted">
-      <span>{label}</span>
-      <TextInput
-        aria-label={label}
-        dir="ltr"
-        size="sm"
-        className="w-24 text-center tnum"
-        data-own-escape=""
-        value={text}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") event.currentTarget.blur();
-          if (event.key === "Escape") {
-            setDraft(null);
-            event.currentTarget.blur();
-          }
-        }}
-      />
-    </label>
-  );
-}
-
 export const trimTool: MediaToolConfig<TrimState> = {
   kind: "trim",
   command: "start_trim",
@@ -442,17 +403,16 @@ export const trimTool: MediaToolConfig<TrimState> = {
     const source = extensionOf(path ?? "") ?? "mp4";
     const reencodes = state.exact || Boolean(silences);
     const ext = reencodes && info?.video ? "mp4" : source;
-    const name = silences ? `${stem}-no-silence` : `${stem}-clip`;
     return {
       args: {
         input: path,
-        outputName: name,
+        outputName: stem,
         startSecs: state.start,
         endSecs: state.end,
         exact: state.exact,
         keep: silences || undefined,
       },
-      title: `${name}.${ext}`,
+      title: `${stem}.${ext}`,
       detail: silences
         ? detailKey("trim_mode_silences")
         : detailKey(state.exact ? "trim_exact" : "trim_fast"),

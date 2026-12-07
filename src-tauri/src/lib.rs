@@ -83,6 +83,8 @@ pub fn run() {
             commands::list_jobs,
             commands::open_path,
             commands::reveal_in_folder,
+            library::sync_outputs,
+            library::trash_output,
             network::get_network_settings,
             network::set_network_settings,
             network::test_proxy,

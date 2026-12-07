@@ -11,12 +11,11 @@ import {
   NO_COOKIES,
   QUALITIES,
   qualityLabel,
-  useDownloadSettings,
+  type useDownloadSettings,
 } from "../downloads/useDownloadSettings";
 
-export function DownloadsPanel() {
+export function DownloadsPanel({ settings, update }: ReturnType<typeof useDownloadSettings>) {
   const { t } = useTranslation();
-  const { settings, update } = useDownloadSettings();
   const [browsers, setBrowsers] = useState<string[]>([]);
 
   useEffect(() => {

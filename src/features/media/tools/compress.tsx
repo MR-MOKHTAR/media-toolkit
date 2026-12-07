@@ -691,7 +691,6 @@ export const compressTool: MediaToolConfig<CompressState> = {
     const stem = defaultOutputName(path);
     const audioOnly = isAudioOnly(info);
     const height = audioOnly ? null : state.height;
-    const name = height ? `${stem}-${height}p` : `${stem}-compressed`;
     const wanted = targetMb(state);
     const activeAudio = audioOnly ? state.audio : videoAudioValue(state.videoAudioKbps);
 
@@ -717,7 +716,7 @@ export const compressTool: MediaToolConfig<CompressState> = {
     return {
       args: {
         input: path,
-        outputName: name,
+        outputName: stem,
         preset: state.preset,
         maxHeight: height,
         targetSizeMb: wanted,
@@ -726,7 +725,7 @@ export const compressTool: MediaToolConfig<CompressState> = {
         maxFps: audioOnly ? undefined : state.maxFps,
         dropAudio: audioOnly ? false : state.dropAudio,
       },
-      title: `${name}.${audioOnly ? audioExt(state) : "mp4"}`,
+      title: `${stem}.${audioOnly ? audioExt(state) : "mp4"}`,
       detail,
     };
   },

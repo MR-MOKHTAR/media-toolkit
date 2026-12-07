@@ -1,10 +1,9 @@
-import { useState } from "react";
+import { TimeField } from "./TimeField";
 import * as Slider from "@radix-ui/react-slider";
 import { useTranslation } from "react-i18next";
 
-import { TextInput } from "../../../components/ui/TextInput";
 import { cn } from "../../../lib/cn";
-import { formatTimecode, parseTimecode } from "../../../lib/format";
+import { formatTimecode } from "../../../lib/format";
 
 interface RangeSliderProps {
   durationSecs: number;
@@ -41,7 +40,7 @@ export function RangeSlider({
   onChange,
 }: RangeSliderProps) {
   const { t, i18n } = useTranslation();
-  const step = durationSecs > 600 ? 1 : 0.1;
+  const step = Math.min(durationSecs || 0.1, durationSecs > 600 ? 1 : 0.1);
 
   const setStart = (value: number) => {
     onChange(Math.min(Math.max(0, value), end - step), end);
@@ -56,8 +55,8 @@ export function RangeSlider({
       {/* No dir on this row: it inherits the page direction, so the DOM order
           start -> track -> end lands start-left under English and start-right
           under Persian and Arabic without any conditional ordering. */}
-      <div className="flex items-center gap-3">
-        <TimeField label={t("trim_start")} value={start} onCommit={setStart} />
+      <div className="flex flex-wrap items-center gap-3">
+        <TimeField label={t("trim_start")} value={start} min={0} max={Math.max(0, end - step)} onCommit={setStart} />
 
         <Slider.Root
           // Read off i18n rather than inherited, to match the fields either
@@ -78,7 +77,7 @@ export function RangeSlider({
             if (nextStart !== start) setStart(nextStart);
             else if (nextEnd !== end) setEnd(nextEnd);
           }}
-          className="relative flex h-11 min-w-0 flex-1 touch-none items-center select-none"
+          className="relative flex h-11 min-w-16 flex-1 touch-none items-center select-none"
         >
           <Slider.Track className="relative h-1.5 w-full rounded-full bg-line">
             <Slider.Range className="absolute h-full rounded-full bg-accent" />
@@ -87,7 +86,7 @@ export function RangeSlider({
           <SliderThumb label={t("trim_end")} />
         </Slider.Root>
 
-        <TimeField label={t("trim_end")} value={end} onCommit={setEnd} />
+        <TimeField label={t("trim_end")} value={end} min={Math.min(durationSecs, start + step)} max={durationSecs} onCommit={setEnd} />
       </div>
 
       <span className="text-center text-sm text-fg-muted tnum" dir="ltr">
@@ -113,56 +112,6 @@ function SliderThumb({ label }: { label: string }) {
         // both put two rings on one 16px handle.
         "hover:scale-110 hover:shadow-(--shadow-glow-accent)",
       )}
-    />
-  );
-}
-
-/**
- * The number half of the two-way binding. While nothing is being typed the
- * field has no state of its own and simply renders the live value, so dragging
- * a handle counts it up frame by frame. Typing parks a draft so a half-written
- * "1:" is not reformatted mid-keystroke -- and so moving the *other* handle
- * cannot wipe out an edit in progress.
- */
-function TimeField({
-  label,
-  value,
-  onCommit,
-}: {
-  label: string;
-  value: number;
-  onCommit: (seconds: number) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const text = draft ?? formatTimecode(value);
-
-  const commit = () => {
-    const parsed = parseTimecode(text);
-    if (parsed !== null) onCommit(parsed);
-    // Dropping the draft either way: on success the clamped value flows back
-    // down as the new text, on failure the last good one does.
-    setDraft(null);
-  };
-
-  return (
-    <TextInput
-      aria-label={label}
-      // ASCII digits, left to right, tabular: Persian digits in an mm:ss field
-      // are hard to read and awkward to edit.
-      dir="ltr"
-      className="w-24 shrink-0 text-center tnum"
-      // Escape here undoes the edit; the dialog must not take it -- see Modal.
-      data-own-escape=""
-      value={text}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") event.currentTarget.blur();
-        if (event.key === "Escape") {
-          setDraft(null);
-          event.currentTarget.blur();
-        }
-      }}
     />
   );
 }

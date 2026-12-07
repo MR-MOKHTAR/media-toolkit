@@ -1,10 +1,12 @@
-import { Copy, Minus, Square, X } from "lucide-react";
+import { Copy, Minus, Moon, Square, Sun, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { IconButton } from "../ui/Button";
 import { AppIdentity } from "./AppIdentity";
 
 interface AppTitleBarProps {
+  darkMode: boolean;
+  onToggleTheme: () => void;
   isMaximized: boolean;
   onMinimize: () => void;
   onToggleMaximize: () => void;
@@ -13,6 +15,8 @@ interface AppTitleBarProps {
 }
 
 export function AppTitleBar({
+  darkMode,
+  onToggleTheme,
   isMaximized,
   onMinimize,
   onToggleMaximize,
@@ -30,8 +34,17 @@ export function AppTitleBar({
         {showTitle && <AppIdentity />}
       </div>
 
-      <div className="no-drag ms-1 flex items-center">
-        <div className="flex items-center">
+      <div className="no-drag flex shrink-0 items-center gap-3">
+        <IconButton
+          label={t(darkMode ? "theme_switch_light" : "theme_switch_dark")}
+          onClick={onToggleTheme}
+          variant="secondary"
+          className="rounded-full"
+        >
+          {darkMode ? <Sun size={16} /> : <Moon size={16} />}
+        </IconButton>
+
+        <div className="flex items-center border-s border-line ps-2">
           <IconButton label={t("minimize")} onClick={onMinimize}>
             <Minus size={16} />
           </IconButton>
