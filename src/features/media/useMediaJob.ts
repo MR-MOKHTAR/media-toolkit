@@ -6,6 +6,7 @@ import * as ipc from "../../lib/ipc";
 import { fileNameOf } from "../../lib/format";
 import type { ToastType } from "../../types/feedback";
 import { describeAppError } from "../jobs/errorText";
+import type { AudioPreset } from "../audioPreferences";
 import type { JobKind } from "../jobs/types";
 import { useJobs } from "../jobs/useJobs";
 import { useOutputFolder } from "./useOutputFolder";
@@ -29,7 +30,7 @@ export function useMediaJob(
   const { outputDir } = folder;
 
   const run = useCallback(
-    async (request: Record<string, unknown>, title: string, detail?: string) => {
+    async (request: Record<string, unknown>, title: string, detail?: string, audioPreset?: AudioPreset) => {
       setBusy(true);
       const source = String(request.input ?? "");
       // The dialog has already closed -- see `MediaToolForm` -- and every media
@@ -37,12 +38,13 @@ export function useMediaJob(
       // row goes up now and is filled in when it does; the file name is known
       // here, so the only thing the placeholder is missing is the progress it
       // does not have yet.
-      const placeholderId = beginJob({ kind, title, source, detail });
+      const fileKind = kind === "compress" && request.audioMp4 ? "audio" : undefined;
+      const placeholderId = beginJob({ kind, title, source, detail, fileKind });
       try {
         const id = await invoke<string>(command, {
           request: { ...request, outputDir },
         });
-        addExternalJob({ id, kind, title, source, detail, placeholderId });
+        addExternalJob({ id, kind, title, source, detail, fileKind, placeholderId, audioPreset });
         notify("info", t("job_started"));
         return id;
       } catch (raw) {

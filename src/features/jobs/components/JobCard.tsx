@@ -1,7 +1,6 @@
 import { Fragment, memo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
-  CalendarClock,
   CheckCircle2,
   CirclePause,
   Clock3,
@@ -17,6 +16,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { audioDetail } from "../../downloads/downloadChoices";
 import type { ToolName } from "../../../app/navigation";
 import { TOOL_ICON } from "../../../app/tools";
 import { ActionMenu } from "../../../components/ui/ActionMenu";
@@ -42,7 +42,6 @@ import {
   formatLabelOf,
 } from "../../../lib/fileKind";
 import { renderDetail } from "../detail";
-import { describeWhen } from "../when";
 import { describeAppError } from "../errorText";
 import type { DownloadRequest, Job, JobFileKind } from "../types";
 
@@ -69,8 +68,6 @@ interface JobCardProps {
   onOpen: (path: string) => void;
   /** Opens a completed media file directly inside another tool's form. */
   onOpenInTool?: (path: string, tool: ToolName) => void;
-  /** Starts a scheduled row now, whatever its time says. */
-  onStartNow: (id: string) => void;
   /** Runs an unfinished download again, continuing from what it already got.
    *  Only offered when the job carries the request that started it. */
   onRetry: (id: string) => void;
@@ -114,6 +111,8 @@ function fileKindOfJob(job: Job): JobFileKind {
   // is known before the file exists, which the extension cannot be.
   if (job.kind === "extractAudio") return "audio";
 
+  // The extension alone cannot distinguish audio-only MP4 from video.
+  if (job.fileKind === "audio" && job.outputPath?.toLowerCase().endsWith(".mp4")) return "audio";
   if (job.outputPath) return fileKindOf(job.outputPath);
 
   // Recorded when the job started, or learned from the backend since. This is
@@ -166,6 +165,7 @@ function detailOfJob(job: Job, kind: JobFileKind, t: TFunction): string | undefi
 /** The detail the download form writes for a media request. */
 function requestDetail(request: DownloadRequest, t: TFunction): string | undefined {
   if (request.mediaType === "audio") {
+    if (request.audio) return renderDetail(audioDetail(request.audio.format, request.audio.bitrateKbps ?? 0), t);
     return request.audioFormat === "original" ? t("audio_format_original") : "MP3";
   }
   return request.quality && renderDetail(request.quality, t);
@@ -192,7 +192,7 @@ function formatOfJob(job: Job, detail: string | undefined): string | null {
   // wear a chip reading "5" until the download ended.
   if (!job.outputPath && fileKindOf(source) === "other") return null;
   // `MP3 · MP3` -- Extract audio already puts the container in `detail`.
-  return label === detail ? null : label;
+  return label === detail || detail?.toUpperCase().startsWith(label + " ") ? null : label;
 }
 
 /**
@@ -223,7 +223,6 @@ function JobCardComponent({
   onOpen,
   onOpenInTool,
   onRetry,
-  onStartNow,
 }: JobCardProps) {
   const { t } = useTranslation();
 
@@ -235,7 +234,6 @@ function JobCardComponent({
   if (job.pending) return <PendingCard job={job} bubble={bubble} />;
 
   const active = job.state === "running" || job.state === "queued";
-  const scheduled = job.state === "scheduled";
   const kind = fileKindOfJob(job);
   const Icon = iconOf(kind);
   const detail = detailOfJob(job, kind, t);
@@ -447,15 +445,6 @@ function JobCardComponent({
       </div>
 
       <div className="relative flex shrink-0 items-center gap-1">
-        {scheduled && (
-          <IconButton
-            variant="accent"
-            label={t("start_now")}
-            onClick={() => onStartNow(job.id)}
-          >
-            <Play size={16} />
-          </IconButton>
-        )}
         {retryable && (
           <IconButton
             variant="accent"
@@ -706,14 +695,6 @@ function StatusNote({ job, cancelling }: { job: Job; cancelling: boolean }) {
       return [<Loader2 size={12} className="animate-spin" />, t("cancelling"), ""];
 
     switch (job.state) {
-      case "scheduled":
-        return job.missed
-          ? [<CalendarClock size={12} />, t("status_missed"), "text-warning-text"]
-          : [
-              <CalendarClock size={12} />,
-              t("status_scheduled", { when: describeWhen(job.scheduledAt ?? 0, t) }),
-              "text-accent",
-            ];
       case "queued":
         return [<Clock3 size={12} />, t("status_queued"), ""];
       case "running":

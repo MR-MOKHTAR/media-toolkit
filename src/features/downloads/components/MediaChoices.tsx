@@ -5,11 +5,11 @@ import { useTranslation } from "react-i18next";
 import { Field, SectionLabel } from "../../../components/ui/Card";
 import { CheckRow } from "../../../components/ui/CheckRow";
 import { Disclosure } from "../../../components/ui/Disclosure";
-import { Segmented } from "../../../components/ui/Segmented";
 import { Select } from "../../../components/ui/Select";
 import { TextInput } from "../../../components/ui/TextInput";
 import { cn } from "../../../lib/cn";
 import { formatBytes } from "../../../lib/format";
+import { AudioBitrate, AudioFormats } from "../../AudioChoices";
 import type { MediaSummary } from "../../jobs/types";
 import {
   audioSizeBytes,
@@ -77,12 +77,12 @@ export function AudioFormatPicker({
   return (
     <div className="flex flex-col gap-1.5">
       <SectionLabel>{t("audio_format")}</SectionLabel>
-      <Segmented
+      <AudioFormats
         label={t("audio_format")}
         value={settings.audioFormat}
         onChange={(format) => update("audioFormat", format)}
         options={AUDIO_FORMATS.map((format) => {
-          const bytes = audioSizeBytes(summary, durationSecs, format);
+          const bytes = audioSizeBytes(summary, durationSecs, format, settings.audioBitrate);
           return {
             value: format,
             label: t(`audio_choice_${format}`),
@@ -90,6 +90,9 @@ export function AudioFormatPicker({
           };
         })}
       />
+      {settings.audioFormat !== "original" && (
+        <AudioBitrate value={settings.audioBitrate} onChange={(rate) => update("audioBitrate", rate)} />
+      )}
     </div>
   );
 }
@@ -102,9 +105,7 @@ export function MoreOptions({
   update,
   section,
   onSectionChange,
-  scheduleRow,
   folderRow,
-  extraSummary,
 }: {
   mediaType: "video" | "audio";
   summary: MediaSummary | null;
@@ -113,9 +114,7 @@ export function MoreOptions({
   update: Update;
   section: { start: string; end: string } | null;
   onSectionChange: (section: { start: string; end: string } | null) => void;
-  scheduleRow?: ReactNode;
   folderRow?: ReactNode;
-  extraSummary?: string | null;
 }) {
   const { t } = useTranslation();
   const video = mediaType === "video";
@@ -127,7 +126,6 @@ export function MoreOptions({
   const subtitleChoices = available.length > 0 ? available.slice(0, 6) : ["fa", "en", "ar"];
 
   const summaryLine = [
-    extraSummary,
     video && settings.subtitleLangs.length > 0
       ? `${t("subtitles")}: ${settings.subtitleLangs.join(", ")}`
       : null,
@@ -152,7 +150,6 @@ export function MoreOptions({
       onOpenChange={(open) => update("advancedOpen", open)}
     >
       {folderRow}
-      {scheduleRow}
 
       {video && (!summary || available.length > 0) && (
         <div className="flex flex-col gap-2">

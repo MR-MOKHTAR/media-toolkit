@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
+import { AUDIO_BITRATES, ENCODED_FORMATS } from "../audioPreferences";
 import type { AudioFormatChoice, CodecPref } from "../jobs/types";
 
 const STORAGE_KEY = "media-toolkit-download-v1";
@@ -8,7 +9,7 @@ export const QUALITIES = ["best", "1080", "720", "480"] as const;
 
 export type DownloadQuality = (typeof QUALITIES)[number];
 
-export const AUDIO_FORMATS: AudioFormatChoice[] = ["original", "mp3", "m4a"];
+export const AUDIO_FORMATS: AudioFormatChoice[] = ["original", ...ENCODED_FORMATS];
 
 export type AudioFormat = AudioFormatChoice;
 
@@ -22,10 +23,9 @@ export interface DownloadSettings {
   audioFormat: AudioFormat;
   cookiesFrom: CookieBrowser;
   parallel: boolean;
-  scheduleTime: string;
   codec: CodecPref;
   container: "mp4" | "mkv";
-  mp3Bitrate: number;
+  audioBitrate: number;
   embedMetadata: boolean;
   embedCover: boolean;
   subtitleLangs: string[];
@@ -42,10 +42,9 @@ const DEFAULTS: DownloadSettings = {
   audioFormat: "original",
   cookiesFrom: NO_COOKIES,
   parallel: true,
-  scheduleTime: "02:00",
   codec: "auto",
   container: "mp4",
-  mp3Bitrate: 0,
+  audioBitrate: 0,
   embedMetadata: true,
   embedCover: true,
   subtitleLangs: [],
@@ -68,14 +67,14 @@ function load(): DownloadSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULTS;
-    const parsed = JSON.parse(raw) as Partial<DownloadSettings> & { quality?: string };
+    const { scheduleTime: _scheduleTime, ...parsed } = JSON.parse(raw) as Partial<DownloadSettings> & { scheduleTime?: string };
     const stored: DownloadSettings = {
       ...DEFAULTS,
       ...parsed,
       quality: normalizeQuality(parsed.quality),
       codec: "auto",
       container: "mp4",
-      mp3Bitrate: 0,
+      audioBitrate: AUDIO_BITRATES.find((rate) => rate === parsed.audioBitrate) ?? 0,
       embedMetadata: true,
       embedCover: true,
     };

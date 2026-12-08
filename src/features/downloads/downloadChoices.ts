@@ -23,6 +23,7 @@ export function audioSizeBytes(
   summary: MediaSummary | null,
   durationSecs: number | null,
   format: AudioFormatChoice,
+  bitrate = 0,
 ): number | null {
   const tracks = summary?.audio ?? [];
   const best = tracks[0];
@@ -30,9 +31,12 @@ export function audioSizeBytes(
   const bySeconds = (kbps: number) =>
     durationSecs && durationSecs > 0 ? Math.round((kbps * 1000 * durationSecs) / 8) : null;
 
+  if (format !== "original" && bitrate) return bySeconds(bitrate);
   switch (format) {
     case "original":
       return best?.sizeBytes ?? null;
+    case "mp4":
+      return bySeconds(192);
     case "m4a":
       return aac?.sizeBytes ?? bySeconds(192);
     case "opus":
@@ -42,17 +46,10 @@ export function audioSizeBytes(
   }
 }
 
-export function audioDetail(format: AudioFormatChoice, mp3Kbps: number): string {
-  switch (format) {
-    case "original":
-      return "t:audio_format_original";
-    case "m4a":
-      return "M4A";
-    case "opus":
-      return "Opus";
-    case "mp3":
-      return mp3Kbps ? `MP3 ${mp3Kbps}k` : "MP3";
-  }
+export function audioDetail(format: AudioFormatChoice, kbps: number): string {
+  if (format === "original") return "t:audio_format_original";
+  const name = format === "opus" ? "Opus" : format.toUpperCase();
+  return kbps ? `${name} ${kbps}k` : name;
 }
 
 export function clockOf(seconds: number): string {

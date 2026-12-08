@@ -21,7 +21,6 @@ import * as ipc from "../../lib/ipc";
 import { normalizeUrl } from "../../lib/url";
 import type { ToastType } from "../../types/feedback";
 import { describeAppError } from "../jobs/errorText";
-import { describeWhen } from "../jobs/when";
 import { useJobs } from "../jobs/useJobs";
 import type {
   AudioPrefs,
@@ -83,8 +82,6 @@ export interface DownloadFormValues {
    *  download, identified by the backend on its own -- no probe here, which
    *  for a list would be a yt-dlp spawn per line before anything started. */
   urls?: string[];
-  /** When to start, as epoch ms; null or absent is now. */
-  startAt?: number | null;
 }
 
 /**
@@ -145,7 +142,7 @@ export type PlaylistChoice = "one" | "all";
 
 export function useDownloadForm({ isOnline, notify, mediaType, link }: Options) {
   const { t, i18n } = useTranslation();
-  const { beginJob, discardJob, startDownload, scheduleDownload } = useJobs();
+  const { beginJob, discardJob, startDownload } = useJobs();
   const [savePath, setSavePath] = useState("");
   const [toolsReady, setToolsReady] = useState(true);
   /** True across the await in `start`, so a second Enter cannot queue the same
@@ -232,8 +229,6 @@ export function useDownloadForm({ isOnline, notify, mediaType, link }: Options) 
         return false;
       }
 
-      const startAt = values.startAt ?? null;
-
       /** What every download off this form carries, whether it is the one
        *  link that was pasted, one of several, or the fortieth video of a
        *  playlist. Only the URL and the name differ between them. */
@@ -281,11 +276,9 @@ export function useDownloadForm({ isOnline, notify, mediaType, link }: Options) 
       const announce = (count: number) =>
         notify(
           "info",
-          startAt !== null
-            ? t("scheduled_toast", { when: describeWhen(startAt, t) })
-            : count > 1
-              ? t("batch_queued", { queued: formatCount(count, i18n.language) })
-              : t("job_started"),
+          count > 1
+            ? t("batch_queued", { queued: formatCount(count, i18n.language) })
+            : t("job_started"),
         );
 
       // Several links: one download each, identified by the backend, which
@@ -301,13 +294,9 @@ export function useDownloadForm({ isOnline, notify, mediaType, link }: Options) 
         }
         for (const target of values.urls) {
           const meta = { title: target, source: target, fileKind: "unknown" as const };
-          if (startAt !== null) {
-            scheduleDownload(requestFor(target, dir, undefined), meta, startAt);
-          } else {
-            void startDownload(requestFor(target, dir, undefined), meta).catch((error) =>
-              notify("error", describeAppError(ipc.toAppError(error), t)),
-            );
-          }
+          void startDownload(requestFor(target, dir, undefined), meta).catch((error) =>
+            notify("error", describeAppError(ipc.toAppError(error), t)),
+          );
         }
         announce(values.urls.length);
         return true;
@@ -433,10 +422,6 @@ export function useDownloadForm({ isOnline, notify, mediaType, link }: Options) 
           detail: kind === "unknown" ? undefined : detail,
           fileKind: kind,
         };
-        if (startAt !== null) {
-          scheduleDownload(request, meta, startAt, take());
-          return;
-        }
         await startDownload(request, meta, take()).catch((error) =>
           notify("error", describeAppError(ipc.toAppError(error), t)),
         );
@@ -448,7 +433,7 @@ export function useDownloadForm({ isOnline, notify, mediaType, link }: Options) 
         // button -- and the network semaphore already runs four at a time
         // rather than forty.
         // Picked on the form when the form had the listing; fetched here
-        // otherwise (a schedule set before the list arrived, an old path).
+        // if the list had not loaded yet.
         const listing = values.playlistPicks
           ? null
           : await ipc.listPlaylist(url, values.cookiesFrom || undefined).catch((error) => {
@@ -491,8 +476,6 @@ export function useDownloadForm({ isOnline, notify, mediaType, link }: Options) 
               total: formatCount(listing.total, i18n.language),
             }),
           );
-        } else if (startAt !== null) {
-          announce(picks.length);
         } else {
           notify(
             "info",
@@ -516,7 +499,6 @@ export function useDownloadForm({ isOnline, notify, mediaType, link }: Options) 
       isOnline,
       notify,
       savePath,
-      scheduleDownload,
       startDownload,
       t,
       toolsReady,

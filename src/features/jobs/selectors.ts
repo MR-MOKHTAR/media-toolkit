@@ -1,5 +1,5 @@
 import type { JobsState } from "./jobsReducer";
-import { isOpenJob, type Job, type JobKind } from "./types";
+import { isActiveJob, type Job, type JobKind } from "./types";
 
 /** The Tasks rail's subsets. "Done" used to hold failures and cancellations
  *  as well as finished files, so the one list worth looking through after
@@ -39,7 +39,7 @@ export function jobsOfKind(jobs: Job[], kind: JobKind, limit = Infinity): Job[] 
 export function countJobs(jobs: Job[]): JobCounts {
   const counts: JobCounts = { all: jobs.length, active: 0, completed: 0, failed: 0 };
   for (const job of jobs) {
-    if (isOpenJob(job)) counts.active += 1;
+    if (isActiveJob(job)) counts.active += 1;
     else if (job.state === "completed") counts.completed += 1;
     else if (isUnsuccessful(job)) counts.failed += 1;
   }
@@ -57,7 +57,7 @@ export function filterJobs(
   const needle = search.trim().toLocaleLowerCase(language);
 
   return jobs.filter((job) => {
-    if (filter === "active" && !isOpenJob(job)) return false;
+    if (filter === "active" && !isActiveJob(job)) return false;
     if (filter === "completed" && job.state !== "completed") return false;
     if (filter === "failed" && !isUnsuccessful(job)) return false;
     if (!needle) return true;

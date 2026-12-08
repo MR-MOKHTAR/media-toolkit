@@ -13,6 +13,7 @@ import { Disclosure } from "../../../components/ui/Disclosure";
 import { Modal } from "../../../components/ui/Modal";
 import type { ToastType } from "../../../types/feedback";
 import { describeAppError } from "../../jobs/errorText";
+import type { AudioPreset } from "../../audioPreferences";
 import type { JobKind } from "../../jobs/types";
 import { useDragDropState } from "../useDragDropState";
 import { useMediaFile, type MediaInfo } from "../useMediaFile";
@@ -49,7 +50,7 @@ export interface MediaToolConfig<S> {
   isReady?: (context: MediaToolContext<S>) => boolean;
   toRequest: (
     context: MediaToolContext<S> & { t: TFunction },
-  ) => { args: Record<string, unknown>; title: string; detail?: string };
+  ) => { args: Record<string, unknown>; title: string; detail?: string; audioPreset?: AudioPreset };
   wide?: boolean;
 }
 
@@ -122,9 +123,9 @@ export function MediaToolForm({
           label={t(`tool_${config.kind}`)}
           disabled={!ready}
           onClick={() => {
-            const { args, title, detail } = config.toRequest({ ...context, t });
+            const { args, title, detail, audioPreset } = config.toRequest({ ...context, t });
             onDone();
-            void job.run(args, title, detail);
+            void job.run(args, title, detail, audioPreset);
           }}
         />
       }

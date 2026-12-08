@@ -5,6 +5,8 @@ import { Field, SectionLabel } from "../../components/ui/Card";
 import { CheckRow } from "../../components/ui/CheckRow";
 import { Segmented } from "../../components/ui/Segmented";
 import { Select } from "../../components/ui/Select";
+import { preferences, resetPreferences } from "../audioPreferences";
+import { AudioBitrate, AudioFormats } from "../AudioChoices";
 import * as ipc from "../../lib/ipc";
 import {
   AUDIO_FORMATS,
@@ -16,6 +18,13 @@ import {
 
 export function DownloadsPanel({ settings, update }: ReturnType<typeof useDownloadSettings>) {
   const { t } = useTranslation();
+  const [learning, setLearning] = useState(preferences);
+  const [saveError, setSaveError] = useState(false);
+  const reset = (enabled: boolean) => {
+    const saved = resetPreferences(enabled);
+    setSaveError(!saved);
+    if (saved) setLearning(preferences());
+  };
   const [browsers, setBrowsers] = useState<string[]>([]);
 
   useEffect(() => {
@@ -49,7 +58,7 @@ export function DownloadsPanel({ settings, update }: ReturnType<typeof useDownlo
 
       <section className="flex flex-col gap-2">
         <SectionLabel>{t("audio_format")}</SectionLabel>
-        <Segmented
+        <AudioFormats
           label={t("audio_format")}
           value={settings.audioFormat}
           onChange={(audioFormat) => update("audioFormat", audioFormat)}
@@ -59,6 +68,25 @@ export function DownloadsPanel({ settings, update }: ReturnType<typeof useDownlo
           }))}
         />
         <p className="text-xs text-fg-muted">{t(`audio_format_${settings.audioFormat}_note`)}</p>
+        {settings.audioFormat !== "original" && (
+          <AudioBitrate value={settings.audioBitrate} onChange={(rate) => update("audioBitrate", rate)} />
+        )}
+      </section>
+
+      <section className="flex flex-col gap-2">
+        <CheckRow
+          control="switch"
+          label={t("audio_learn")}
+          hint={t("audio_learn_hint")}
+          checked={learning.enabled}
+          onChange={reset}
+        />
+        {learning.recent.length > 0 && (
+          <button type="button" className="self-start text-xs text-accent hover:underline" onClick={() => reset(true)}>
+            {t("audio_forget")}
+          </button>
+        )}
+        {saveError && <p role="alert" className="text-xs text-danger-text">{t("audio_save_error")}</p>}
       </section>
 
       <section className="flex flex-col gap-2">

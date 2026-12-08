@@ -229,14 +229,16 @@ pub enum AudioEncode {
     /// None is LAME's best VBR.
     Mp3(Option<u32>),
     Aac(u32),
+    Mp4(u32),
     Opus(u32),
 }
 
 impl AudioEncode {
-    fn ext(self) -> &'static str {
+    pub(crate) fn ext(self) -> &'static str {
         match self {
             Self::Mp3(_) => "mp3",
             Self::Aac(_) => "m4a",
+            Self::Mp4(_) => "mp4",
             Self::Opus(_) => "opus",
         }
     }
@@ -250,10 +252,13 @@ impl AudioEncode {
             Self::Mp3(Some(kbps)) => {
                 args.extend(["-c:a".into(), "libmp3lame".into(), "-b:a".into(), format!("{kbps}k")])
             }
-            Self::Aac(kbps) => args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), format!("{kbps}k")]),
+            Self::Aac(kbps) | Self::Mp4(kbps) => args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), format!("{kbps}k")]),
             Self::Opus(kbps) => {
                 args.extend(["-c:a".into(), "libopus".into(), "-b:a".into(), format!("{kbps}k")])
             }
+        }
+        if matches!(self, Self::Mp3(Some(32..=64)) | Self::Aac(32..=64) | Self::Mp4(32..=64) | Self::Opus(32..=64)) {
+            args.extend(["-ac".into(), "1".into()]);
         }
         args
     }
@@ -694,7 +699,7 @@ async fn discard(parts: &[PathBuf]) {
 /// difference is that the megabytes before it arrived on eight connections
 /// rather than one.
 #[allow(clippy::too_many_arguments)]
-async fn assemble(
+pub(crate) async fn assemble(
     app: &AppHandle,
     emitters: &mut Emitters,
     id: &str,
@@ -783,6 +788,10 @@ pub struct Tags {
 }
 
 impl Tags {
+    pub(crate) fn with_cover(cover: Option<PathBuf>) -> Self {
+        Self { title: None, artist: None, cover }
+    }
+
     fn is_empty(&self) -> bool {
         self.title.is_none() && self.artist.is_none() && self.cover.is_none()
     }
@@ -1168,6 +1177,10 @@ mod tests {
 
     #[test]
     fn audio_encodes_carry_their_bitrate() {
+        for encoder in [AudioEncode::Mp3(Some(48)), AudioEncode::Mp4(48)] {
+            let args = assemble_args(1, Target::Encode(encoder), encoder.ext(), &tags(false)).join(" ");
+            assert!(args.contains("-vn") && args.contains("-b:a 48k -ac 1"), "{args}");
+        }
         let mp3 = assemble_args(1, Target::Encode(AudioEncode::Mp3(Some(192))), "mp3", &tags(true)).join(" ");
         assert!(mp3.contains("-map 0:a:0 -map 1:v:0 -c:a libmp3lame -b:a 192k -c:v mjpeg"), "{mp3}");
         assert!(mp3.ends_with("-id3v2_version 3"), "{mp3}");

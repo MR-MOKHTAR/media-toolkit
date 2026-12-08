@@ -121,6 +121,8 @@ pub enum AudioFormat {
     Original,
     /// AAC in an .m4a -- copied when the site serves AAC, which YouTube does.
     M4a,
+    /// Audio-only MP4 with an AAC track.
+    Mp4,
     /// Opus -- copied when the site serves Opus.
     Opus,
     /// Re-encoded with LAME, at the chosen bitrate or its best VBR.
@@ -167,7 +169,7 @@ pub fn video_selection(height: Option<u32>, codec: CodecPref) -> Vec<String> {
 pub fn audio_selection(format: AudioFormat) -> Vec<String> {
     let filter = match format {
         // The best-sounding track, whatever its codec: on YouTube, Opus 160k.
-        AudioFormat::Original | AudioFormat::Mp3 => "ba/b",
+        AudioFormat::Original | AudioFormat::Mp3 | AudioFormat::Mp4 => "ba/b",
         AudioFormat::M4a => "ba[acodec^=mp4a]/ba/b",
         AudioFormat::Opus => "ba[acodec=opus]/ba/b",
     };
