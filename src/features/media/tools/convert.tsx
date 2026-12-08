@@ -7,15 +7,20 @@ import type {
   MediaToolConfig,
   MediaToolContext,
 } from "../components/MediaToolForm";
+import { AudioBitrate, AudioFormats } from "../../AudioChoices";
+import { presetOf, rateOptions } from "../../audioPreferences";
+import { sourceKbps } from "../components/AudioOptions";
+import { SectionLabel } from "../../../components/ui/Card";
 import { RangeSlider } from "../components/RangeSlider";
 import { FormatGroup } from "../components/ToolFormParts";
 import { defaultOutputName } from "../useMediaJob";
 
 const VIDEO_FORMATS = ["mp4", "mkv", "mov", "webm"];
-const AUDIO_FORMATS = ["mp3", "m4a", "flac", "wav"];
+const AUDIO_FORMATS = ["mp3", "m4a", "opus", "flac", "wav"];
 const ANIMATION_FORMATS = ["gif"];
 
 interface ConvertState {
+  bitrate: number;
   format: string;
   range: { start: number; end: number } | null;
 }
@@ -41,6 +46,8 @@ function ConvertControls({ path, info, state, setState }: MediaToolContext<Conve
   const [preview, setPreview] = useState<ConvertPreview | null>(null);
   const set = (patch: Partial<ConvertState>) => setState((current) => ({ ...current, ...patch }));
   const kind = kindOf(state.format);
+  const ceiling = sourceKbps(info?.audio);
+  const rate = kind === "audio" ? rateOptions(state.format, state.bitrate, ceiling)?.bitrateKbps ?? 0 : 0;
 
   useEffect(() => {
     if (!path || !info) {
@@ -51,7 +58,7 @@ function ConvertControls({ path, info, state, setState }: MediaToolContext<Conve
     void invoke<ConvertPreview>("convert_preview", {
       path,
       format: state.format,
-      audio: undefined,
+      audio: rateOptions(state.format, rate, ceiling),
       maxHeight: undefined,
       fps: kind === "animation" ? 12 : undefined,
     })
@@ -60,7 +67,7 @@ function ConvertControls({ path, info, state, setState }: MediaToolContext<Conve
     return () => {
       cancelled = true;
     };
-  }, [path, info, state.format, kind]);
+  }, [path, info, state.format, kind, rate, ceiling]);
 
   const noVideo = Boolean(info && !info.video);
   useEffect(() => {
@@ -88,12 +95,18 @@ function ConvertControls({ path, info, state, setState }: MediaToolContext<Conve
         />
       )}
 
-      <FormatGroup
-        title={t("format_audio")}
-        formats={AUDIO_FORMATS}
-        value={state.format}
-        onChange={(format) => set({ format })}
-      />
+      <div className="flex flex-col gap-2">
+        <SectionLabel>{t("format_audio")}</SectionLabel>
+        <AudioFormats
+          label={t("format_audio")}
+          options={AUDIO_FORMATS.map((value) => ({ value, label: value.toUpperCase() }))}
+          value={state.format}
+          onChange={(format) => set({ format })}
+        />
+      </div>
+      {kind === "audio" && state.format !== "wav" && state.format !== "flac" && (
+        <AudioBitrate value={rate} ceiling={ceiling} onChange={(bitrate) => set({ bitrate })} />
+      )}
 
       {info.video && (
         <FormatGroup
@@ -163,22 +176,24 @@ export const convertTool: MediaToolConfig<ConvertState> = {
   command: "start_convert",
   requires: "media",
   initialState: {
+    bitrate: 0,
     format: "mp4",
     range: null,
   },
   Controls: ConvertControls,
   isReady: ({ state }) =>
     kindOf(state.format) !== "animation" || state.range === null || state.range.end > state.range.start,
-  toRequest: ({ path, state }) => {
+  toRequest: ({ path, state, info }) => {
     const stem = defaultOutputName(path);
     const kind = kindOf(state.format);
+    const audio = rateOptions(state.format, state.bitrate, sourceKbps(info?.audio));
     const range = kind === "animation" ? state.range : null;
     return {
       args: {
         input: path,
         outputName: stem,
         format: state.format,
-        audio: undefined,
+        audio,
         quality: kind === "video" ? "high" : undefined,
         maxHeight: undefined,
         width: kind === "animation" ? 480 : undefined,
@@ -187,7 +202,8 @@ export const convertTool: MediaToolConfig<ConvertState> = {
         endSecs: range?.end,
       },
       title: `${stem}.${state.format}`,
-      detail: state.format.toUpperCase(),
+      detail: audio ? `${state.format.toUpperCase()} ${audio.bitrateKbps}k` : state.format.toUpperCase(),
+      audioPreset: kind === "audio" ? presetOf(state.format, audio?.bitrateKbps) : undefined,
     };
   },
 };

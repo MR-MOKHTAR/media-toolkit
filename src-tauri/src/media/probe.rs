@@ -118,6 +118,8 @@ struct Format {
 #[derive(Deserialize)]
 struct Stream {
     codec_type: Option<String>,
+    #[serde(default)]
+    disposition: HashMap<String, i32>,
     codec_name: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
@@ -165,13 +167,7 @@ async fn probe_uncached(app: &AppHandle, path: &Path) -> AppResult<MediaInfo> {
     let probe: Probe = serde_json::from_str(&stdout)
         .map_err(|error| AppError::invalid("file", format!("unreadable media: {error}")))?;
 
-    let video = probe
-        .streams
-        .iter()
-        .find(|s| s.codec_type.as_deref() == Some("video"))
-        // Cover art in an MP3 is a video stream with no frame rate. Treating it
-        // as video would offer to resize an audio file.
-        .filter(|s| s.width.unwrap_or(0) > 0 && frame_rate(s) > 0.0);
+    let video = probe.streams.iter().find(|stream| is_video(stream));
 
     let mut audio_streams: Vec<AudioStream> = probe
         .streams
@@ -271,6 +267,14 @@ fn parse_rational(raw: &str) -> Option<f64> {
     (den != 0.0).then_some(num / den)
 }
 
+// FFprobe can report a nominal rate of 90000/1 for embedded album art.
+fn is_video(stream: &Stream) -> bool {
+    stream.codec_type.as_deref() == Some("video")
+        && stream.disposition.get("attached_pic") != Some(&1)
+        && stream.width.unwrap_or(0) > 0
+        && frame_rate(stream) > 0.0
+}
+
 fn frame_rate(stream: &Stream) -> f64 {
     stream
         .avg_frame_rate
@@ -337,6 +341,17 @@ fn tag_duration(tags: &HashMap<String, String>) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attached_art_does_not_make_an_audio_file_a_video() {
+        let mut stream: Stream = serde_json::from_value(serde_json::json!({
+            "codec_type": "video", "width": 320, "r_frame_rate": "90000/1",
+            "avg_frame_rate": "0/0", "disposition": {"attached_pic": 1}
+        })).unwrap();
+        assert!(!is_video(&stream));
+        stream.disposition.clear();
+        assert!(is_video(&stream));
+    }
 
     #[test]
     fn parses_ntsc_frame_rates() {

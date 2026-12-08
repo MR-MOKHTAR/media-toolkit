@@ -16,7 +16,7 @@ export function JobList({
   showTool?: boolean;
   empty: ReactNode;
 }) {
-  const { state, cancel, remove, reveal, open, retry, startScheduled } = useJobs();
+  const { state, cancel, remove, reveal, open, retry } = useJobs();
   const { go } = useNavigation();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -52,7 +52,6 @@ export function JobList({
             onReveal={(path) => void reveal(path)}
             onOpen={(path) => void open(path)}
             onOpenInTool={openInTool}
-            onStartNow={(id) => void startScheduled(id)}
             onRetry={(id) => void retry(id)}
           />
         </li>

@@ -1,5 +1,5 @@
 import { emptyJobsState, type JobsState } from "./jobsReducer";
-import { isOpenJob, SLOT_FOR_KIND, type Job, type JobKind } from "./types";
+import { isActiveJob, SLOT_FOR_KIND, type Job, type JobKind } from "./types";
 
 /**
  * The kinds this version knows how to draw.
@@ -47,7 +47,9 @@ export function saveJobs(state: JobsState) {
     const kept = state.order.filter((id) => !state.byId[id]?.pending);
     let finished = 0;
     const order = kept.filter((id) => {
-      if (isUnfinished(state.byId[id])) return true;
+      // A legacy schedule still holds an unstarted request. Preserve it
+      // until the user retries it or removes it from the history.
+      if (isUnfinished(state.byId[id]) || id.startsWith("scheduled:")) return true;
       finished += 1;
       return finished <= MAX_ITEMS;
     });
@@ -61,7 +63,7 @@ export function saveJobs(state: JobsState) {
 
 /** Work that is not over: running, waiting, or not started yet. */
 function isUnfinished(job: Job | undefined): boolean {
-  return Boolean(job && isOpenJob(job));
+  return Boolean(job && isActiveJob(job));
 }
 
 function trimForStorage(job: Job): Job {
@@ -73,6 +75,12 @@ function trimForStorage(job: Job): Job {
     error: { ...job.error, tail: job.error.tail.slice(-MAX_ERROR_TAIL) },
   };
 }
+
+type StoredJob = Omit<Job, "state"> & {
+  state: Job["state"] | "scheduled";
+  scheduledAt?: number;
+  missed?: boolean;
+};
 
 /**
  * Anything still marked as in flight was interrupted by a crash or a quit,
@@ -86,22 +94,24 @@ function trimForStorage(job: Job): Job {
  * download that was nearly finished now costs seconds instead of the download.
  */
 function reviveState(raw: unknown): JobsState {
-  const parsed = raw as { byId?: Record<string, Job>; order?: string[] };
+  const parsed = raw as { byId?: Record<string, StoredJob>; order?: string[] };
   if (!parsed?.byId || !Array.isArray(parsed.order)) return emptyJobsState;
 
   const byId: Record<string, Job> = {};
   const order: string[] = [];
   const now = Date.now();
   for (const id of parsed.order) {
-    const job = parsed.byId[id];
-    if (!job || !KNOWN_KINDS.has(job.kind)) continue;
-    // A schedule survives a restart. One whose time came while the app was
-    // closed is kept, and marked, rather than started the moment the app opens.
-    if (job.state === "scheduled") {
-      byId[id] = { ...job, missed: job.missed || (job.scheduledAt ?? 0) <= now };
+    const stored = parsed.byId[id];
+    if (!stored || !KNOWN_KINDS.has(stored.kind)) continue;
+    const { state, scheduledAt: _scheduledAt, missed: _missed, ...fields } = stored;
+    // Retired schedules become cancelled downloads with their request intact,
+    // so the existing retry action can still start them on demand.
+    if (state === "scheduled") {
+      byId[id] = { ...fields, state: "cancelled", endedAt: fields.endedAt ?? now };
       order.push(id);
       continue;
     }
+    const job: Job = { ...fields, state };
     byId[id] =
       job.state === "running" || job.state === "queued"
         ? {
@@ -113,7 +123,7 @@ function reviveState(raw: unknown): JobsState {
             percent: job.kind === "download" ? job.percent : null,
             speed: undefined,
             etaSecs: undefined,
-            endedAt: job.endedAt ?? Date.now(),
+            endedAt: job.endedAt ?? now,
           }
         : job;
     order.push(id);

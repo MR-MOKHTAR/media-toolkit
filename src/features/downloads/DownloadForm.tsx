@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  CalendarClock,
   ClipboardPaste,
   FileQuestionMark,
   FileVideo2,
@@ -19,7 +18,6 @@ import { IconButton } from "../../components/ui/Button";
 import { Disclosure } from "../../components/ui/Disclosure";
 import { Modal } from "../../components/ui/Modal";
 import { Segmented } from "../../components/ui/Segmented";
-import { Select } from "../../components/ui/Select";
 import { TextArea } from "../../components/ui/TextArea";
 import { TextInput } from "../../components/ui/TextInput";
 import { cn } from "../../lib/cn";
@@ -40,7 +38,6 @@ import {
   RunButton,
 } from "../media/components/ToolFormParts";
 import type { PlaylistListing, UrlInfo } from "../jobs/types";
-import { describeWhen, nextOccurrence } from "../jobs/when";
 import { useDownloadForm, type PlaylistChoice } from "./useDownloadForm";
 import type { useDownloadSettings } from "./useDownloadSettings";
 import { secondsOf } from "./downloadChoices";
@@ -132,9 +129,6 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
     link: info,
   });
 
-  const [when, setWhen] = useState<"now" | "later">("now");
-  const startAt = when === "later" ? nextOccurrence(settings.scheduleTime) : null;
-
   useEffect(() => {
     if (batch) areaRef.current?.focus();
     else inputRef.current?.focus();
@@ -220,7 +214,7 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
         },
         audio: {
           format: settings.audioFormat,
-          bitrateKbps: undefined,
+          bitrateKbps: settings.audioFormat === "original" ? undefined : settings.audioBitrate || undefined,
         },
         subtitles: { langs: settings.subtitleLangs, embed: true },
         embedMetadata: true,
@@ -241,7 +235,6 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
         parallel: settings.parallel,
         link: info,
         urls: batch ? links : undefined,
-        startAt,
       },
       onDone,
     );
@@ -252,16 +245,6 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
       folder={savePath}
       label={autoFolder && validLink ? t("save_auto_by_type") : undefined}
       onChoose={selectFolder}
-    />
-  );
-
-  const scheduleControl = (
-    <WhenRow
-      when={when}
-      onWhenChange={setWhen}
-      time={settings.scheduleTime}
-      onTimeChange={(time) => update("scheduleTime", time)}
-      startAt={startAt}
     />
   );
 
@@ -278,9 +261,7 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
           label={
             batch
               ? t("batch_start", { links: formatCount(links.length, i18n.language) })
-              : when === "later"
-                ? t("schedule_button")
-                : t("start_download")
+              : t("start_download")
           }
           disabled={!canSubmit}
           onClick={submit}
@@ -405,6 +386,16 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
         </div>
       )}
 
+      {validLink && !isFile && mediaType === "audio" && (youtube || optionsReady) && (
+        <AudioFormatPicker
+          summary={summary}
+          durationSecs={info?.durationSecs ?? null}
+          settings={settings}
+          update={update}
+          language={i18n.language}
+        />
+      )}
+
       {validLink && !isFile && mediaType === "video" && (youtube || optionsReady) && (
         <VideoQualityPicker
           summary={summary}
@@ -419,27 +410,15 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
           <FileNotes resumable={info?.resumable ?? false} />
           <Disclosure
             label={t("more_options")}
-            summary={when === "later" && startAt ? describeWhen(startAt, t) : undefined}
             open={settings.advancedOpen}
             onOpenChange={(open) => update("advancedOpen", open)}
           >
             {folderControl}
-            {scheduleControl}
           </Disclosure>
         </>
       ) : (
         validLink && optionsReady && (
           <>
-            {mediaType === "audio" && (
-              <AudioFormatPicker
-                summary={summary}
-                durationSecs={info?.durationSecs ?? null}
-                settings={settings}
-                update={update}
-                language={i18n.language}
-              />
-            )}
-
             {info && namesPlaylist && (
               <ControlGroup>
                 <SectionLabel>{t("playlist_scope")}</SectionLabel>
@@ -480,8 +459,6 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
               section={section}
               onSectionChange={setSection}
               folderRow={folderControl}
-              scheduleRow={scheduleControl}
-              extraSummary={when === "later" && startAt ? describeWhen(startAt, t) : null}
             />
           </>
         )
@@ -642,71 +619,6 @@ function BatchList({
         ))}
       </ul>
     </Card>
-  );
-}
-
-const HOURS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));
-const MINUTES = Array.from({ length: 12 }, (_, step) => String(step * 5).padStart(2, "0"));
-
-function WhenRow({
-  when,
-  onWhenChange,
-  time,
-  onTimeChange,
-  startAt,
-}: {
-  when: "now" | "later";
-  onWhenChange: (when: "now" | "later") => void;
-  time: string;
-  onTimeChange: (time: string) => void;
-  startAt: number | null;
-}) {
-  const { t } = useTranslation();
-  const [hour = "02", minute = "00"] = time.split(":");
-  const minuteOptions = MINUTES.includes(minute) ? MINUTES : [...MINUTES, minute].sort();
-
-  return (
-    <ControlGroup>
-      <SectionLabel>{t("schedule_when")}</SectionLabel>
-      <Segmented
-        label={t("schedule_when")}
-        value={when}
-        onChange={onWhenChange}
-        options={[
-          { value: "now", label: t("schedule_now") },
-          { value: "later", label: t("schedule_later"), icon: <CalendarClock size={15} /> },
-        ]}
-      />
-      {when === "later" && (
-        <div className="flex flex-col gap-1.5">
-          <div dir="ltr" className="flex items-center gap-2">
-            <Select
-              aria-label={t("schedule_hour")}
-              value={hour}
-              onChange={(next) => onTimeChange(`${next}:${minute}`)}
-              options={HOURS.map((value) => ({ value, label: value }))}
-              className="w-24 tnum"
-            />
-            <span className="text-fg-muted" aria-hidden>
-              :
-            </span>
-            <Select
-              aria-label={t("schedule_minute")}
-              value={minute}
-              onChange={(next) => onTimeChange(`${hour}:${next}`)}
-              options={minuteOptions.map((value) => ({ value, label: value }))}
-              className="w-24 tnum"
-            />
-          </div>
-          {startAt !== null && (
-            <p className="flex items-center gap-1.5 text-xs text-fg-muted">
-              <CalendarClock size={12} className="shrink-0" />
-              <span>{t("schedule_hint", { when: describeWhen(startAt, t) })}</span>
-            </p>
-          )}
-        </div>
-      )}
-    </ControlGroup>
   );
 }
 

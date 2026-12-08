@@ -212,8 +212,7 @@ pub struct VideoPrefs {
 pub struct AudioPrefs {
     #[serde(default)]
     pub format: AudioFormat,
-    /// For MP3 only: the copies keep the site's own bitrate. None is LAME's
-    /// best VBR.
+    /// A fixed rate forces an encode, except for Original.
     pub bitrate_kbps: Option<u32>,
 }
 
@@ -300,12 +299,19 @@ impl DownloadRequest {
         }
     }
 
-    /// An MP3's bitrate, within what LAME is good for. None is its best VBR.
-    fn mp3_kbps(&self) -> Option<u32> {
-        self.audio
-            .as_ref()
-            .and_then(|audio| audio.bitrate_kbps)
-            .map(|kbps| kbps.clamp(64, 320))
+    /// Both download engines use the same encoder for fixed rates. yt-dlp's
+    /// audio extraction may copy a matching codec and ignore its quality flag.
+    fn audio_encode(&self) -> Option<muxed::AudioEncode> {
+        use muxed::AudioEncode;
+        let rate = self.audio.as_ref().and_then(|a| a.bitrate_kbps)
+            .filter(|&kbps| kbps > 0).map(|kbps| kbps.clamp(32, 320));
+        match self.audio_choice() {
+            AudioFormat::Original => None,
+            AudioFormat::Mp3 => Some(AudioEncode::Mp3(rate)),
+            AudioFormat::Mp4 => Some(AudioEncode::Mp4(rate.unwrap_or(192))),
+            AudioFormat::M4a => rate.map(AudioEncode::Aac),
+            AudioFormat::Opus => rate.map(AudioEncode::Opus),
+        }
     }
 
     /// The resolution cap (None is "best") and the codec preference.
@@ -992,7 +998,14 @@ async fn finalize_output(
 ) -> PathBuf {
     let head = filetype::read_head(&output).await;
     let current = filetype::extension_of(&output);
-    let (ext, class) = settle(current.as_deref(), name_hint, &head);
+    // MP4's file signature cannot distinguish an audio-only encode from video.
+    let (ext, class) = if request.wants_audio() && request.audio_choice() == AudioFormat::Mp4
+        && current.as_deref() == Some("mp4") && name_hint.is_none()
+    {
+        ("mp4".to_string(), Some(MediaClass::Audio))
+    } else {
+        settle(current.as_deref(), name_hint, &head)
+    };
 
     let dir = output.parent().map(Path::to_path_buf).unwrap_or_default();
     let target = right_shelf(app, request, &dir, class).unwrap_or_else(|| dir.clone());
@@ -1318,6 +1331,9 @@ fn target_for(request: &DownloadRequest, plan: &muxed::Plan) -> muxed::Target {
     if !request.wants_audio() {
         return Target::Container(request.container());
     }
+    if let Some(encode) = request.audio_encode() {
+        return Target::Encode(encode);
+    }
     let codec = plan.audio_codec();
     let copyable = plan.audio_copy_ext().is_some();
     match request.audio_choice() {
@@ -1329,7 +1345,7 @@ fn target_for(request: &DownloadRequest, plan: &muxed::Plan) -> muxed::Target {
         AudioFormat::M4a => Target::Encode(AudioEncode::Aac(192)),
         AudioFormat::Opus if codec == Some("opus") => Target::AudioCopy,
         AudioFormat::Opus => Target::Encode(AudioEncode::Opus(160)),
-        AudioFormat::Mp3 => Target::Encode(AudioEncode::Mp3(request.mp3_kbps())),
+        AudioFormat::Mp3 | AudioFormat::Mp4 => unreachable!("always encoded"),
     }
 }
 
@@ -1374,6 +1390,14 @@ async fn run_ytdlp(
     let file_mode = matches!(fetch, Fetch::File { .. });
     // Nothing is extracted from a plain file, whatever the toggle says.
     let is_audio = request.wants_audio() && !file_mode;
+    // Keep yt-dlp's best-VBR MP3 path for older requests. For fixed rates
+    // stage the source privately, then encode exactly once with ffmpeg.
+    let encode = request.audio_encode().filter(|enc| {
+        is_audio && !matches!(enc, muxed::AudioEncode::Mp3(None))
+    });
+    let staging = encode.map(|_| tempfile::tempdir_in(dir))
+        .transpose().map_err(|error| AppError::io(dir, error))?;
+    let home = staging.as_ref().map_or(dir, |stage| stage.path());
 
     // yt-dlp picks the extension itself once it knows the source, so the output
     // template gets `%(ext)s` and the real path is read back afterwards. A plain
@@ -1432,6 +1456,7 @@ async fn run_ytdlp(
             AudioFormat::Original | AudioFormat::M4a => "m4a",
             AudioFormat::Opus => "opus",
             AudioFormat::Mp3 => "mp3",
+            AudioFormat::Mp4 => "mp4",
         }
     } else {
         request.container()
@@ -1462,7 +1487,7 @@ async fn run_ytdlp(
         // `-o` is an absolute path, and the temp path is what keeps this
         // download's partials apart from every other link's.
         "-P".into(),
-        format!("home:{}", dir.to_string_lossy()),
+        format!("home:{}", home.to_string_lossy()),
         "-P".into(),
         format!("temp:{}", temp.to_string_lossy()),
         "-o".into(),
@@ -1494,6 +1519,14 @@ async fn run_ytdlp(
         // The bytes as they are: no format to choose, nothing to merge or
         // extract. `-x` on an installer ran ffprobe over it and failed the job
         // after the download had finished.
+    } else if let Some(encoder) = encode {
+        args.extend(request.selection());
+        if request.embeds_metadata() {
+            args.push("--embed-metadata".into());
+        }
+        if request.embeds_thumbnail() && encoder.ext() != "opus" {
+            args.extend(["--write-thumbnail".into(), "--convert-thumbnails".into(), "jpg".into()]);
+        }
     } else if is_audio {
         // The same track the fast path would have fetched -- see
         // `formats::audio_selection`.
@@ -1522,11 +1555,9 @@ async fn run_ytdlp(
                 "--audio-format".into(),
                 "mp3".into(),
                 "--audio-quality".into(),
-                // LAME's best VBR, unless a bitrate was chosen.
-                request
-                    .mp3_kbps()
-                    .map_or_else(|| "0".to_string(), |kbps| format!("{kbps}K")),
+                "0".into(),
             ]),
+            AudioFormat::Mp4 => unreachable!("encoded after download"),
         }
         if request.embeds_metadata() {
             args.push("--embed-metadata".into());
@@ -1768,6 +1799,18 @@ async fn run_ytdlp(
     let _ = tokio::fs::remove_dir(&temp).await;
     let _ = tokio::fs::remove_dir(dir.join(TEMP_DIR)).await;
     drop(claim);
+
+    if let Some(encoder) = encode {
+        let input = final_path.filter(|path| path.parent() == Some(home) && path.is_file())
+            .ok_or_else(|| AppError::invalid("file", "missing downloaded audio source"))?;
+        let _cpu = jobs.acquire_cpu(id).await?;
+        let cover = input.with_extension("jpg");
+        let tags = muxed::Tags::with_cover(cover.is_file().then_some(cover));
+        let output = paths::claim_output(dir, &paths::stem_of(&input), encoder.ext());
+        muxed::assemble(app, emitters, id, cancel, &[input], output.path(),
+            muxed::Target::Encode(encoder), encoder.ext(), &tags).await?;
+        return Ok(output.path().to_path_buf());
+    }
 
     // `--print after_move:%(filepath)s` gives the real name after every
     // post-processor has run, which is the only reliable way to know it: the
@@ -2773,7 +2816,17 @@ mod tests {
         assert_eq!(opus.audio_choice(), AudioFormat::Opus);
         assert_eq!(opus.selection(), vec!["-f", "ba[acodec=opus]/ba/b"]);
         let mp3 = audio(serde_json::json!({"audio": {"format": "mp3", "bitrateKbps": 999}}));
-        assert_eq!(mp3.mp3_kbps(), Some(320));
+        assert_eq!(mp3.audio_encode(), Some(muxed::AudioEncode::Mp3(Some(320))));
+        for (format, expected) in [
+            ("mp3", Some(muxed::AudioEncode::Mp3(Some(48)))),
+            ("mp4", Some(muxed::AudioEncode::Mp4(48))),
+            ("m4a", Some(muxed::AudioEncode::Aac(48))),
+            ("opus", Some(muxed::AudioEncode::Opus(48))),
+            ("original", None),
+        ] {
+            let request = audio(serde_json::json!({"audio": {"format": format, "bitrateKbps": 48}}));
+            assert_eq!(request.audio_encode(), expected);
+        }
         // Covers default on for audio, off for video; tags on for both.
         assert!(mp3.embeds_thumbnail() && mp3.embeds_metadata());
         let video = request_json(serde_json::json!({}));

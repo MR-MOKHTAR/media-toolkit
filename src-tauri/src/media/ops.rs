@@ -332,6 +332,8 @@ pub struct CompressRequest {
     pub max_fps: Option<u32>,
     #[serde(default)]
     pub drop_audio: bool,
+    #[serde(default)]
+    pub audio_mp4: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -628,7 +630,8 @@ fn compress_audio(
         }
     }
 
-    let claim = output_for(&request.output_dir, &request.output_name, input, codec.ext())?;
+    let ext = if request.audio_mp4 && codec == AudioCodec::Aac { "mp4" } else { codec.ext() };
+    let claim = output_for(&request.output_dir, &request.output_name, input, ext)?;
     let output = claim.path().to_path_buf();
 
     let mut args = vec![
@@ -1635,6 +1638,7 @@ mod tests {
             video_codec: None,
             max_fps: None,
             drop_audio: false,
+            audio_mp4: false,
         };
         let source = sample(1920, 1080, 10.0);
 
@@ -1841,6 +1845,7 @@ mod tests {
             video_codec: None,
             max_fps: None,
             drop_audio: false,
+            audio_mp4: false,
         }
     }
 
@@ -1868,6 +1873,22 @@ mod tests {
             assert!(!args.contains("libx264"), "{args}");
             assert_eq!(plan.passes.len(), 1, "audio never needs two passes");
             assert_eq!(plan.output.extension().unwrap(), "m4a");
+        });
+    }
+
+    #[test]
+    fn speech_mp4_is_audio_only() {
+        with_temp_input("mt-speech-mp4", |input| {
+            let mut request = audio_request(CompressPreset::Balanced, None);
+            request.input = input.to_string();
+            request.audio_mp4 = true;
+            request.audio = Some(serde_json::from_value(serde_json::json!({
+                "codec": "aac", "bitrateKbps": 48, "channels": "mono"
+            })).unwrap());
+            let plan = compress(&request, &audio_sample(60.0, Some(128))).unwrap();
+            let args = joined(&plan, 0);
+            assert!(args.contains("-vn") && args.contains("-b:a 48k") && args.contains("-ac 1"), "{args}");
+            assert_eq!(plan.output.extension().unwrap(), "mp4");
         });
     }
 
@@ -2018,6 +2039,7 @@ mod tests {
             video_codec: None,
             max_fps: None,
             drop_audio: false,
+            audio_mp4: false,
         }
     }
 

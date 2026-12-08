@@ -22,6 +22,8 @@ import type {
   MediaToolConfig,
   MediaToolContext,
 } from "../components/MediaToolForm";
+import { AudioBitrate, AudioFormats } from "../../AudioChoices";
+import { AUDIO_BITRATES, ENCODED_FORMATS, presetOf } from "../../audioPreferences";
 import { detailKey } from "../../jobs/detail";
 import { defaultOutputName } from "../useMediaJob";
 
@@ -29,7 +31,6 @@ type Preset = "small" | "balanced" | "high";
 
 const PRESET_AUDIO_KBPS: Record<Preset, number> = { small: 96, balanced: 128, high: 192 };
 const MIN_VIDEO_KBPS = 100;
-const AUDIO_BITRATES = [32, 48, 64, 96, 128, 192] as const;
 const VIDEO_AUDIO_BITRATES = [48, 64, 96, 128, 192] as const;
 
 interface CompressState {
@@ -39,9 +40,10 @@ interface CompressState {
   maxFps: number | null;
   dropAudio: boolean;
   audio: AudioOptionsValue;
+  audioMp4: boolean;
   videoAudioKbps: number | null;
   videoLevel: VideoLevelKey;
-  audioLevel: AudioLevelKey | "recommended" | "custom";
+  audioLevel: "recommended" | "custom";
   advancedOpen: boolean;
 }
 
@@ -86,9 +88,6 @@ function levelCodec(source: AudioSource): LevelCodec {
   return "aac";
 }
 
-const codecLabelKey = (codec: LevelCodec) =>
-  codec === "opus" ? "audio_choice_opus" : codec === "mp3" ? "audio_choice_mp3" : "audio_choice_m4a";
-
 const MIN_SAVING = 0.12;
 
 const levelsFor = (source: AudioSource) => {
@@ -124,7 +123,7 @@ const sameAudio = (a: AudioOptionsValue, b: AudioOptionsValue) =>
   a.sampleRate === b.sampleRate;
 
 const audioExt = (state: CompressState) =>
-  state.audio.codec === "opus" ? "opus" : state.audio.codec === "mp3" ? "mp3" : "m4a";
+  state.audioMp4 ? "mp4" : state.audio.codec === "opus" ? "opus" : state.audio.codec === "mp3" ? "mp3" : "m4a";
 
 function CompressControls({
   path,
@@ -143,6 +142,7 @@ function CompressControls({
       prevPath.current = path;
       set({
         audio: AUTO_AUDIO,
+        audioMp4: false,
         videoAudioKbps: null,
         audioLevel: "recommended",
         target: null,
@@ -544,13 +544,8 @@ function AudioCompress({
     sampleRate: null,
   };
 
-  const chosen =
-    state.audioLevel === "custom"
-      ? undefined
-      : (levels.find(({ key }) => key === state.audioLevel) ?? recommended ?? undefined);
-  const active = sized
-    ? undefined
-    : (chosen ?? levels.find(({ value }) => sameAudio(value, state.audio)));
+  const chosen = state.audioLevel === "recommended" ? recommended : undefined;
+  const active = sized ? undefined : (chosen ?? levels.find(({ value }) => value.bitrateKbps === state.audio.bitrateKbps));
 
   const targetAudio = chosen ? chosen.value : state.audioLevel === "custom" ? null : fallbackAudio;
   const targetAudioKey = targetAudio ? JSON.stringify(targetAudio) : null;
@@ -567,32 +562,47 @@ function AudioCompress({
       : defaultCodec;
   const currentKbps = state.audio.bitrateKbps ?? defaultKbps;
 
-  const applyCustomAudio = (nextCodec: LevelCodec, nextKbps: number) => {
+  const format = state.audioMp4 ? "mp4" : currentCodec === "aac" ? "m4a" : currentCodec;
+  const applyCustomAudio = (nextFormat: string, nextKbps: number, keepTarget = false) => {
+    const nextCodec = nextFormat === "mp3" || nextFormat === "opus" ? nextFormat : "aac";
     const nextAudio: AudioOptionsValue = {
       codec: nextCodec,
       bitrateKbps: nextKbps,
       channels: nextKbps <= 64 ? "mono" : "auto",
       sampleRate: null,
     };
-    const matched = levels.find((level) => sameAudio(level.value, nextAudio));
+
     set({
-      audioLevel: matched ? matched.key : "custom",
+      audioMp4: nextFormat === "mp4",
+      audioLevel: "custom",
       audio: nextAudio,
-      target: null,
+      target: keepTarget ? state.target : null,
     });
   };
 
   const sizeAt = (kbps: number) =>
     info.durationSecs > 0 ? (kbps * 1000 * info.durationSecs * 1.01) / 8 : 0;
 
-  const summary = sized
-    ? `≤ ${state.target} MB`
-    : state.audioLevel === "custom"
-      ? `${t(codecLabelKey(currentCodec))} · ${currentKbps}k`
-      : `${currentKbps}k`;
+  const summary = sized ? `≤ ${state.target} MB` : undefined;
 
   return (
     <ControlGroup className="gap-3.5">
+      <Labeled label={t("audio_format")}>
+        <AudioFormats
+          label={t("audio_format")}
+          value={format}
+          onChange={(next) => applyCustomAudio(next, currentKbps, true)}
+          options={ENCODED_FORMATS.map((value) => ({ value, label: t(`audio_choice_${value}`) }))}
+        />
+      </Labeled>
+      {!sized && (
+        <AudioBitrate
+          value={currentKbps}
+          ceiling={ceiling}
+          allowAuto={false}
+          onChange={(rate) => applyCustomAudio(format, rate)}
+        />
+      )}
       {levels.length ? (
         <Labeled label={t("compress_pick")}>
           <LevelList
@@ -606,13 +616,7 @@ function AudioCompress({
             activeKey={active?.key}
             recommendedKey={recommendedKey}
             sourceBytes={info.sizeBytes}
-            onPick={(key) =>
-              set({
-                audioLevel: key as AudioLevelKey,
-                audio: levels.find((level) => level.key === key)!.value,
-                target: null,
-              })
-            }
+            onPick={(key) => applyCustomAudio(format, levels.find((level) => level.key === key)!.value.bitrateKbps!)}
             language={language}
           />
         </Labeled>
@@ -626,37 +630,6 @@ function AudioCompress({
         open={state.advancedOpen}
         onOpenChange={(advancedOpen) => set({ advancedOpen })}
       >
-        <Labeled label={t("audio_codec")}>
-          <Segmented
-            label={t("audio_codec")}
-            value={currentCodec}
-            onChange={(codec) => applyCustomAudio(codec as LevelCodec, currentKbps)}
-            options={[
-              { value: "aac", label: t("audio_choice_m4a"), hint: t("audio_codec_aac_hint") },
-              { value: "opus", label: t("audio_choice_opus"), hint: t("audio_codec_opus_hint") },
-              { value: "mp3", label: t("audio_choice_mp3"), hint: t("audio_codec_mp3_hint") },
-            ]}
-          />
-        </Labeled>
-
-        <Labeled label={t("audio_bitrate")}>
-          <Segmented
-            label={t("audio_bitrate")}
-            columns={3}
-            value={String(currentKbps)}
-            onChange={(kbps) => applyCustomAudio(currentCodec, Number(kbps))}
-            options={AUDIO_BITRATES.map((kbps, index) => {
-              const aboveSource = index > 0 && ceiling !== null && kbps > ceiling;
-              return {
-                value: String(kbps),
-                label: `${kbps}k`,
-                disabled: aboveSource,
-                disabledReason: aboveSource ? t("already_smaller") : undefined,
-              };
-            })}
-          />
-        </Labeled>
-
         {folderRow}
         {targetRow}
       </Disclosure>
@@ -676,6 +649,7 @@ export const compressTool: MediaToolConfig<CompressState> = {
     maxFps: null,
     dropAudio: false,
     audio: AUTO_AUDIO,
+    audioMp4: false,
     videoAudioKbps: null,
     videoLevel: "balanced",
     audioLevel: "recommended",
@@ -720,11 +694,13 @@ export const compressTool: MediaToolConfig<CompressState> = {
         preset: state.preset,
         maxHeight: height,
         targetSizeMb: wanted,
-        audio: state.dropAudio ? undefined : audioRequest(activeAudio),
+        audio: !audioOnly && state.dropAudio ? undefined : audioRequest(activeAudio),
+        audioMp4: audioOnly && state.audioMp4,
         videoCodec: audioOnly ? undefined : "h264",
         maxFps: audioOnly ? undefined : state.maxFps,
         dropAudio: audioOnly ? false : state.dropAudio,
       },
+      audioPreset: audioOnly && !wanted && state.audioLevel !== "recommended" ? presetOf(audioExt(state), activeAudio.bitrateKbps) : undefined,
       title: `${stem}.${audioOnly ? audioExt(state) : "mp4"}`,
       detail,
     };

@@ -126,9 +126,7 @@ export function jobsReducer(state: JobsState, action: JobsAction): JobsState {
       const previous = byId[placeholderId];
       delete byId[placeholderId];
       // Keyed on the row it is taking over, so the list sees the same element
-      // gaining an id rather than one row leaving and another arriving -- and
-      // on *that* row's key when it had taken one over itself: pending, then
-      // scheduled, then running is one row the whole way.
+      // gaining an id rather than one row leaving and another arriving.
       byId[job.id] = previous ? { ...job, rowKey: previous.rowKey ?? placeholderId } : job;
 
       // The real id cannot already be in `order` -- the backend has just minted
@@ -437,8 +435,7 @@ export function jobsReducer(state: JobsState, action: JobsAction): JobsState {
       const order: string[] = [];
       for (const id of state.order) {
         const job = state.byId[id];
-        // Scheduled rows are not finished; they have not started.
-        if (job.state === "running" || job.state === "queued" || job.state === "scheduled") {
+        if (job.state === "running" || job.state === "queued") {
           byId[id] = job;
           order.push(id);
         }

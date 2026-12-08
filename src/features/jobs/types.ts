@@ -10,9 +10,6 @@ export type JobKind =
   | "extractAudio";
 
 export type JobState =
-  /** Waiting for a time the user chose. No backend job exists yet: the row
-   *  holds the request, and the store starts it when the time comes. */
-  | "scheduled"
   | "queued"
   | "running"
   | "completed"
@@ -141,13 +138,6 @@ export interface Job {
    *  Absent on rows written by builds that did not record it, which fall back
    *  to reading the title and the detail line. */
   fileKind?: JobFileKind;
-  /** When a scheduled row starts, as epoch milliseconds. */
-  scheduledAt?: number;
-  /** A scheduled row whose time passed while the app was closed. It is not
-   *  started on its own at launch -- a download meant for a night-time
-   *  internet package must not fire at nine in the morning -- and waits for
-   *  "Start now" instead. */
-  missed?: boolean;
   /** Set on a row that was still running when the app last closed, so it
    *  says "Interrupted" rather than a reasonless "Failed" -- and so a webview
    *  reload can tell it apart from a job that genuinely ended this session.
@@ -236,11 +226,11 @@ export interface VideoPrefs {
 }
 
 /** What an audio download ends up as. Mirrors `formats::AudioFormat`. */
-export type AudioFormatChoice = "original" | "m4a" | "opus" | "mp3";
+export type AudioFormatChoice = "original" | "m4a" | "opus" | "mp3" | "mp4";
 
 export interface AudioPrefs {
   format: AudioFormatChoice;
-  /** MP3 only; absent is LAME's best VBR. */
+  /** Absent preserves the format's automatic quality. */
   bitrateKbps?: number;
 }
 
@@ -407,6 +397,3 @@ export interface UpdateResult {
 
 export const isActiveJob = (job: Job) =>
   job.state === "queued" || job.state === "running";
-
-/** Work that is not over: running, waiting its turn, or waiting for its time. */
-export const isOpenJob = (job: Job) => isActiveJob(job) || job.state === "scheduled";

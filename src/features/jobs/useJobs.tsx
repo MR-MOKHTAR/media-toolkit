@@ -20,6 +20,7 @@ import { useTranslation } from "react-i18next";
 
 import type { ToastAction, ToastType } from "../../types/feedback";
 import * as ipc from "../../lib/ipc";
+import { presetOf, rememberAudio, type AudioPreset } from "../audioPreferences";
 import { describeAppError } from "./errorText";
 import {
   emptyJobsState,
@@ -88,16 +89,6 @@ interface JobsContextValue {
      *  nothing to do before the request does not have to think about it. */
     placeholderId?: string,
   ) => Promise<string>;
-  /** Puts a download on the list to start at `at` (epoch ms), in place of
-   *  `placeholderId` when given. Nothing reaches the backend until then. */
-  scheduleDownload: (
-    request: DownloadRequest,
-    meta: JobMeta,
-    at: number,
-    placeholderId?: string,
-  ) => void;
-  /** Starts a scheduled row now, whatever its time says. */
-  startScheduled: (id: string) => Promise<void>;
   /** For jobs whose command was invoked elsewhere -- the media tools each
    *  call their own command and hand the resulting id back here.
    *
@@ -134,6 +125,7 @@ interface JobsContextValue {
 
 /** What the UI needs to show about a job that the backend does not send back. */
 export interface JobMeta {
+  audioPreset?: AudioPreset;
   title: string;
   source: string;
   detail?: string;
@@ -173,6 +165,7 @@ export function JobsProvider({
   // The current state, readable from callbacks that were created once: the
   // persistence interval below, and the status listener, which needs a job's
   // title but must not re-subscribe every time a percentage moves.
+  const pendingAudio = useRef(new Map<string, AudioPreset>());
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -450,9 +443,6 @@ export function JobsProvider({
       request: DownloadRequest,
       meta: JobMeta,
       placeholderId?: string,
-      /** What the row becomes if the backend refuses: gone (a pending row was
-       *  only ever a promise) or kept (a scheduled row is the user's own). */
-      onRefusal: "discard" | "keep" = "discard",
     ) => {
       const pendingId =
         placeholderId ?? beginJob({ kind: "download" as JobKind, ...meta });
@@ -462,7 +452,7 @@ export function JobsProvider({
       } catch (error) {
         // The row was a promise that this download was starting. It is not, so
         // it goes -- the caller reports why.
-        if (onRefusal === "discard") dispatch({ type: "discard", id: pendingId });
+        dispatch({ type: "discard", id: pendingId });
         throw error;
       }
       claim(pendingId, {
@@ -488,103 +478,6 @@ export function JobsProvider({
     },
     [beginJob, claim],
   );
-
-  const scheduleDownload = useCallback(
-    (request: DownloadRequest, meta: JobMeta, at: number, placeholderId?: string) => {
-      // `started` is the reducer's "this row is now that job": it replaces the
-      // pending row in place, or adds one when there is none.
-      dispatch({
-        type: "started",
-        placeholderId: placeholderId ?? "",
-        job: {
-          id: `scheduled:${crypto.randomUUID()}`,
-          kind: "download",
-          title: meta.title,
-          source: meta.source,
-          detail: meta.detail,
-          fileKind: meta.fileKind,
-          state: "scheduled",
-          stage: "queued",
-          percent: null,
-          scheduledAt: at,
-          createdAt: Date.now(),
-          request,
-        },
-      });
-    },
-    [],
-  );
-
-  /** Ids a scheduled start is in flight for, so the timer and a "Start now"
-   *  click landing together start it once. */
-  const startingRef = useRef(new Set<string>());
-  /** Scheduled rows the user removed while their start was in flight. The
-   *  start still lands -- the backend has the job by then -- so it is
-   *  cancelled and its row dropped, instead of reappearing and running. */
-  const removedWhileStartingRef = useRef(new Set<string>());
-
-  const startScheduled = useCallback(
-    async (id: string) => {
-      const row = stateRef.current.byId[id];
-      if (row?.state !== "scheduled" || !row.request || startingRef.current.has(id)) return;
-      startingRef.current.add(id);
-      try {
-        // In place: the scheduled row becomes the running job.
-        const started = await startDownload(
-          row.request,
-          { title: row.title, source: row.source, detail: row.detail, fileKind: row.fileKind },
-          id,
-          "keep",
-        );
-        if (removedWhileStartingRef.current.has(id)) {
-          await ipc.cancelJob(started).catch(() => undefined);
-          dispatch({ type: "discard", id: started });
-        }
-      } catch (error) {
-        if (removedWhileStartingRef.current.has(id)) return;
-        // Kept, as a failure with a retry button: it is the user's download,
-        // and a schedule that silently vanished would be worse than one that
-        // says it could not start.
-        dispatch({
-          type: "added",
-          job: {
-            ...row,
-            state: "failed",
-            error: ipc.toAppError(error),
-            scheduledAt: undefined,
-            missed: undefined,
-            endedAt: Date.now(),
-          },
-        });
-        notify("error", describeAppError(ipc.toAppError(error), t));
-      } finally {
-        startingRef.current.delete(id);
-        removedWhileStartingRef.current.delete(id);
-      }
-    },
-    [notify, startDownload, t],
-  );
-
-  // The clock. Every fifteen seconds, and whenever the window comes back into
-  // focus -- a laptop that slept through 02:00 wakes up to a timer that has
-  // not fired yet, and the focus is what catches it at once.
-  useEffect(() => {
-    const tick = () => {
-      const now = Date.now();
-      for (const job of selectJobs(stateRef.current)) {
-        if (job.state === "scheduled" && !job.missed && (job.scheduledAt ?? 0) <= now) {
-          void startScheduled(job.id);
-        }
-      }
-    };
-    const timer = window.setInterval(tick, 15_000);
-    window.addEventListener("focus", tick);
-    tick();
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", tick);
-    };
-  }, [startScheduled]);
 
   /**
    * Runs a failed, cancelled or interrupted download again.
@@ -661,14 +554,6 @@ export function JobsProvider({
       if (job.pending) {
         cancelOnClaimRef.current.add(job.id);
       }
-      // A schedule is a download that has not started; cancelling everything
-      // includes it. It stays in the list as cancelled, with its retry button.
-      if (job.state === "scheduled" && !startingRef.current.has(job.id)) {
-        dispatch({
-          type: "status",
-          payload: { id: job.id, kind: job.kind, state: "cancelled" },
-        });
-      }
     }
     try {
       await ipc.cancelAllJobs();
@@ -688,6 +573,7 @@ export function JobsProvider({
       },
     ) => {
       const done = job.done === true;
+      if (!done && job.audioPreset) pendingAudio.current.set(job.id, job.audioPreset);
       const now = Date.now();
       // No placeholder means no row to replace, which `started` handles by
       // adding one at the top -- the same thing "added" did here before.
@@ -777,6 +663,8 @@ export function JobsProvider({
     // Read before the dispatch lands, which is fine -- a title never changes.
     // A job that is not here was cleared from history, and reporting on it
     // would name nothing.
+    const compression = pendingAudio.current.get(payload.id);
+    pendingAudio.current.delete(payload.id);
     const job = stateRef.current.byId[payload.id];
     if (!job) return;
     announcedRef.current.add(payload.id);
@@ -785,6 +673,13 @@ export function JobsProvider({
 
     if (payload.state === "completed") {
       const { outputPath } = payload;
+      const audio = job.request?.mediaType === "audio" ? job.request.audio : undefined;
+      const preset = compression ?? presetOf(audio?.format, audio?.bitrateKbps);
+      if (preset && (preset.format === "original"
+        ? job.kind === "extractAudio" || job.fileKind === "audio"
+        : outputPath.toLowerCase().endsWith("." + preset.format))) {
+        rememberAudio(preset);
+      }
       notify("success", t("toast_job_done", { title }), {
         // The result is a file somewhere, and the toast is the only moment the
         // user is told where. `reveal` reports its own failure.
@@ -817,8 +712,6 @@ export function JobsProvider({
       beginJob,
       discardJob,
       startDownload,
-      scheduleDownload,
-      startScheduled,
       addExternalJob,
       cancel,
       cancelAll,
@@ -840,7 +733,6 @@ export function JobsProvider({
             return;
           }
         }
-        if (startingRef.current.has(id)) removedWhileStartingRef.current.add(id);
         dispatch({ type: "remove", id });
       },
       select: (id) => dispatch({ type: "select", id }),
@@ -855,8 +747,6 @@ export function JobsProvider({
       beginJob,
       discardJob,
       startDownload,
-      scheduleDownload,
-      startScheduled,
       addExternalJob,
       cancel,
       cancelAll,

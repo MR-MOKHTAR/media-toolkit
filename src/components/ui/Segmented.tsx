@@ -6,6 +6,7 @@ export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
   hint?: string;
+  badge?: string;
   icon?: ReactNode;
   disabled?: boolean;
   disabledReason?: string;
@@ -56,7 +57,7 @@ export function Segmented<T extends string>({
             aria-checked={selected}
             {...radio.itemProps(option.value)}
             disabled={option.disabled}
-            title={option.disabled ? option.disabledReason : undefined}
+            title={option.disabled ? option.disabledReason : option.badge}
             onClick={() => onChange(option.value)}
             className={cn(
               "flex flex-col items-center justify-center gap-0.5 rounded-md border px-3 py-2",
@@ -70,6 +71,9 @@ export function Segmented<T extends string>({
             {option.icon}
             <span className={cn("text-sm", selected && "font-medium")}>
               {option.label}
+              {option.badge && (
+                <span className="ms-1 text-xs text-accent" role="img" aria-label={option.badge}>★</span>
+              )}
             </span>
             {(option.hint || option.disabledReason) && (
               <span className="text-xs text-fg-muted tnum">

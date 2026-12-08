@@ -3,11 +3,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 
 import { ControlGroup, SectionLabel } from "../../../components/ui/Card";
+import { AudioBitrate, AudioFormats } from "../../AudioChoices";
+import { presetOf, rateOptions } from "../../audioPreferences";
 import { Segmented } from "../../../components/ui/Segmented";
 import { formatBytes } from "../../../lib/format";
 import {
   AUTO_AUDIO,
   effectiveKbps,
+  sourceKbps,
 } from "../components/AudioOptions";
 import type {
   MediaToolConfig,
@@ -17,10 +20,11 @@ import { InstantBadge } from "../components/ToolFormParts";
 import { defaultOutputName } from "../useMediaJob";
 
 const ORIGINAL = "original";
-const FORMATS = ["mp3", "m4a", "wav"] as const;
+const FORMATS = ["mp3", "m4a", "opus", "wav"] as const;
 const KBPS: Record<string, number> = { mp3: 190, m4a: 160 };
 
 interface ExtractAudioState {
+  bitrate: number;
   format: string;
   copyExt?: string | null;
   track: number;
@@ -37,7 +41,8 @@ function estimateBytes(
     const channels = source?.channels || 2;
     return seconds * rate * channels * 2;
   }
-  const kbps = effectiveKbps(AUTO_AUDIO, KBPS[state.format] ?? 160, source);
+  const kbps = rateOptions(state.format, state.bitrate, sourceKbps(source))?.bitrateKbps
+    ?? effectiveKbps(AUTO_AUDIO, KBPS[state.format] ?? 160, source);
   return (kbps * 1000 * seconds) / 8;
 }
 
@@ -79,6 +84,7 @@ function ExtractAudioControls({
 
   if (!info) return null;
 
+  const ceiling = sourceKbps(info.audioStreams?.[state.track] ?? info.audio);
   const copyable = state.copyExt ?? null;
   const isCopy = state.format === ORIGINAL && copyable !== null;
 
@@ -86,7 +92,7 @@ function ExtractAudioControls({
     <ControlGroup className="gap-3">
       <div className="flex flex-col gap-1.5">
         <SectionLabel>{t("extract_audio_format")}</SectionLabel>
-        <Segmented
+        <AudioFormats
           label={t("extract_audio_format")}
           value={state.format}
           onChange={(format) => setState((current) => ({ ...current, format }))}
@@ -105,6 +111,14 @@ function ExtractAudioControls({
           ]}
         />
       </div>
+
+      {state.format !== ORIGINAL && state.format !== "wav" && (
+        <AudioBitrate
+          value={rateOptions(state.format, state.bitrate, ceiling)?.bitrateKbps ?? 0}
+          ceiling={ceiling}
+          onChange={(bitrate) => setState((current) => ({ ...current, bitrate }))}
+        />
+      )}
 
       {(info.audioStreams?.length ?? 0) > 1 && (
         <div className="flex flex-col gap-1.5">
@@ -140,10 +154,12 @@ export const extractAudioTool: MediaToolConfig<ExtractAudioState> = {
   kind: "extractAudio",
   command: "start_extract_audio",
   requires: "audio",
-  initialState: { format: ORIGINAL, track: 0 },
+  initialState: { format: ORIGINAL, track: 0, bitrate: 0 },
   Controls: ExtractAudioControls,
-  toRequest: ({ path, state }) => {
+  toRequest: ({ path, state, info }) => {
     const stem = defaultOutputName(path);
+    const ceiling = sourceKbps(info?.audioStreams?.[state.track] ?? info?.audio);
+    const audio = rateOptions(state.format, state.bitrate, ceiling);
     const ext =
       state.format === ORIGINAL ? (state.copyExt ?? "m4a") : state.format;
     return {
@@ -151,11 +167,12 @@ export const extractAudioTool: MediaToolConfig<ExtractAudioState> = {
         input: path,
         outputName: stem,
         format: state.format,
-        audio: undefined,
+        audio,
         streamIndex: state.track,
       },
       title: `${stem}.${ext}`,
-      detail: ext.toUpperCase(),
+      detail: audio ? `${ext.toUpperCase()} ${audio.bitrateKbps}k` : ext.toUpperCase(),
+      audioPreset: presetOf(state.format, audio?.bitrateKbps),
     };
   },
 };
