@@ -42,11 +42,13 @@ export function VideoQualityPicker({
 
   return (
     <Field
+      className="gap-1.5"
       label={t("video_quality")}
       htmlFor="download-video-quality"
       hint={size ? <bdi>≈ {formatBytes(size, language)}</bdi> : undefined}
     >
       <Select
+        className="h-11"
         id="download-video-quality"
         value={settings.quality}
         onChange={(quality) => update("quality", quality)}
@@ -75,25 +77,31 @@ export function AudioFormatPicker({
   const { t } = useTranslation();
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <SectionLabel>{t("audio_format")}</SectionLabel>
-      <AudioFormats
-        label={t("audio_format")}
-        value={settings.audioFormat}
-        onChange={(format) => update("audioFormat", format)}
-        options={AUDIO_FORMATS.map((format) => {
-          const bytes = audioSizeBytes(summary, durationSecs, format, settings.audioBitrate);
-          return {
-            value: format,
-            label: t(`audio_choice_${format}`),
-            hint: bytes ? `≈ ${formatBytes(bytes, language)}` : undefined,
-          };
-        })}
-      />
+    <>
+      <div className="flex flex-col gap-1.5">
+        <SectionLabel>{t("audio_format")}</SectionLabel>
+        <AudioFormats
+          label={t("audio_format")}
+          value={settings.audioFormat}
+          onChange={(format) => update("audioFormat", format)}
+          options={AUDIO_FORMATS.map((format) => {
+            const bytes = audioSizeBytes(summary, durationSecs, format, settings.audioBitrate);
+            return {
+              value: format,
+              label: t(`audio_choice_${format}`),
+              hint: bytes ? `≈ ${formatBytes(bytes, language)}` : undefined,
+            };
+          })}
+        />
+      </div>
       {settings.audioFormat !== "original" && (
-        <AudioBitrate value={settings.audioBitrate} onChange={(rate) => update("audioBitrate", rate)} />
+        <AudioBitrate
+          className="@2xl:col-span-full"
+          value={settings.audioBitrate}
+          onChange={(rate) => update("audioBitrate", rate)}
+        />
       )}
-    </div>
+    </>
   );
 }
 
@@ -217,7 +225,7 @@ function SectionRange({
         onChange={(on) => onChange(on ? draft : null)}
       />
       {section && (
-        <div className="flex items-center gap-2 ps-7">
+        <div className="flex flex-wrap items-center gap-2 ps-7">
           <Clock3 size={14} className="shrink-0 text-fg-muted" />
           {(["start", "end"] as const).map((key) => (
             <TextInput

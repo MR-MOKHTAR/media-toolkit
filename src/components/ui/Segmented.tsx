@@ -18,7 +18,7 @@ interface SegmentedProps<T extends string> {
   onChange: (value: T) => void;
   label: string;
   className?: string;
-  columns?: number;
+  minOptionWidth?: string;
 }
 
 export function Segmented<T extends string>({
@@ -27,7 +27,7 @@ export function Segmented<T extends string>({
   onChange,
   label,
   className,
-  columns,
+  minOptionWidth,
 }: SegmentedProps<T>) {
   const radio = useRovingRadio({
     values: options.map((option) => option.value),
@@ -44,7 +44,9 @@ export function Segmented<T extends string>({
       onKeyDown={radio.onKeyDown}
       className={cn("grid gap-2", className)}
       style={{
-        gridTemplateColumns: `repeat(${columns ?? options.length}, minmax(0, 1fr))`,
+        gridTemplateColumns: minOptionWidth
+          ? `repeat(auto-fit, minmax(min(100%, ${minOptionWidth}), 1fr))`
+          : `repeat(${options.length}, minmax(0, 1fr))`,
       }}
     >
       {options.map((option) => {
@@ -69,14 +71,14 @@ export function Segmented<T extends string>({
             )}
           >
             {option.icon}
-            <span className={cn("text-sm", selected && "font-medium")}>
+            <span className={cn("text-sm [overflow-wrap:anywhere]", selected && "font-medium")}>
               {option.label}
               {option.badge && (
                 <span className="ms-1 text-xs text-accent" role="img" aria-label={option.badge}>★</span>
               )}
             </span>
             {(option.hint || option.disabledReason) && (
-              <span className="text-xs text-fg-muted tnum">
+              <span className="text-xs text-fg-muted tnum [overflow-wrap:anywhere]">
                 {option.disabled ? option.disabledReason : option.hint}
               </span>
             )}

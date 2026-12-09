@@ -382,6 +382,7 @@
   "try_again": "Try again",
   "url_label": "Link",
   "url_placeholder": "Paste a link here…",
+  "download_preview_placeholder": "The link's title and details show up here",
   "video_codec": "Video codec",
   "video_codec_av1": "AV1",
   "video_codec_av1_hint": "smallest, slower",

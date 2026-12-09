@@ -170,6 +170,7 @@ function TrimControls({ path, info, state, setState, folderRow }: MediaToolConte
 
   const moreDisclosure = (
     <Disclosure
+      className="@4xl:col-span-full"
       label={t("more_options")}
       summary={state.mode === "range" && state.exact ? t("trim_exact") : undefined}
       open={state.advancedOpen}
@@ -209,13 +210,14 @@ function TrimControls({ path, info, state, setState, folderRow }: MediaToolConte
   const removedSilences = silences.length;
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-3.5">
+    <div className="grid min-w-0 items-start gap-3.5 @4xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       {src && (
         // eslint-disable-next-line jsx-a11y/media-has-caption
         <audio ref={setAudioEl} src={src} preload="auto" onError={onAudioError} className="hidden" />
       )}
 
       <Segmented
+        className="@4xl:col-span-full @4xl:w-full @4xl:max-w-md"
         label={t("trim_mode")}
         value={state.mode}
         onChange={(mode) => set({ mode })}
@@ -225,7 +227,7 @@ function TrimControls({ path, info, state, setState, folderRow }: MediaToolConte
         ]}
       />
 
-      <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface-soft p-3">
+      <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-line bg-surface-soft p-3">
         <div className="flex flex-wrap items-center gap-1.5">
           <ToolButton
             onClick={togglePlay}
@@ -296,7 +298,7 @@ function TrimControls({ path, info, state, setState, folderRow }: MediaToolConte
       </div>
 
       {state.mode === "range" ? (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 @4xl:flex-col @4xl:items-start @4xl:rounded-lg @4xl:border @4xl:border-line @4xl:bg-surface-soft @4xl:p-3">
           <TimeField
             label={t("trim_start")}
             value={state.start}
@@ -304,12 +306,6 @@ function TrimControls({ path, info, state, setState, folderRow }: MediaToolConte
             max={Math.max(0, state.end - 0.05)}
             onCommit={(start) => setRange(Math.min(start, state.end - 0.05), state.end)}
           />
-          <span className="text-sm text-fg-muted">
-            {t("trim_length")}{" "}
-            <span dir="ltr" className="font-medium text-fg tnum">
-              {formatPreciseTimecode(resultSecs)}
-            </span>
-          </span>
           <TimeField
             label={t("trim_end")}
             value={state.end}
@@ -317,9 +313,15 @@ function TrimControls({ path, info, state, setState, folderRow }: MediaToolConte
             max={total}
             onCommit={(end) => setRange(state.start, Math.max(end, state.start + 0.05))}
           />
+          <span className="text-sm text-fg-muted">
+            {t("trim_length")}{" "}
+            <span dir="ltr" className="font-medium text-fg tnum">
+              {formatPreciseTimecode(resultSecs)}
+            </span>
+          </span>
         </div>
       ) : (
-        <div className="flex flex-col gap-2.5">
+        <div className="flex flex-col gap-2.5 @4xl:rounded-lg @4xl:border @4xl:border-line @4xl:bg-surface-soft @4xl:p-3">
           <Segmented
             label={t("trim_threshold")}
             value={state.sensitivity}

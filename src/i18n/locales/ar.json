@@ -382,6 +382,7 @@
   "try_again": "حاول مجددًا",
   "url_label": "الرابط",
   "url_placeholder": "الصق الرابط هنا…",
+  "download_preview_placeholder": "يظهر هنا عنوان الرابط وتفاصيله",
   "video_codec": "ترميز الفيديو",
   "video_codec_av1": "AV1",
   "video_codec_av1_hint": "الأصغر، أبطأ",

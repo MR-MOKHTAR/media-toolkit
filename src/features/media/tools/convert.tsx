@@ -87,12 +87,20 @@ function ConvertControls({ path, info, state, setState }: MediaToolContext<Conve
   return (
     <div className="flex flex-col gap-3.5">
       {info.video && (
-        <FormatGroup
-          title={t("format_video")}
-          formats={VIDEO_FORMATS}
-          value={state.format}
-          onChange={(format) => set({ format })}
-        />
+        <div className="grid gap-x-5 gap-y-3.5 @2xl:grid-cols-2">
+          <FormatGroup
+            title={t("format_video")}
+            formats={VIDEO_FORMATS}
+            value={state.format}
+            onChange={(format) => set({ format })}
+          />
+          <FormatGroup
+            title={t("format_animation")}
+            formats={ANIMATION_FORMATS}
+            value={state.format}
+            onChange={(format) => set({ format })}
+          />
+        </div>
       )}
 
       <div className="flex flex-col gap-2">
@@ -106,15 +114,6 @@ function ConvertControls({ path, info, state, setState }: MediaToolContext<Conve
       </div>
       {kind === "audio" && state.format !== "wav" && state.format !== "flac" && (
         <AudioBitrate value={rate} ceiling={ceiling} onChange={(bitrate) => set({ bitrate })} />
-      )}
-
-      {info.video && (
-        <FormatGroup
-          title={t("format_animation")}
-          formats={ANIMATION_FORMATS}
-          value={state.format}
-          onChange={(format) => set({ format })}
-        />
       )}
 
       {kind === "animation" && state.range && info.durationSecs > 0 && (
