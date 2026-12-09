@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -22,15 +23,19 @@ export function Toast({
   toasts,
   onDismiss,
   onHold,
+  pinned,
 }: {
   toasts: ToastState[];
   isRtl?: boolean;
   onDismiss: (id: string) => void;
   onHold: (holding: boolean) => void;
+  /** A card that shares the corner with the toasts but does not expire (the
+   *  update notice). Rendered beneath them so the two never overlap. */
+  pinned?: ReactNode;
 }) {
   const { t } = useTranslation();
 
-  if (toasts.length === 0) return null;
+  if (toasts.length === 0 && !pinned) return null;
 
   return (
     <div
@@ -75,6 +80,7 @@ export function Toast({
           </button>
         </div>
       ))}
+      {pinned}
     </div>
   );
 }
