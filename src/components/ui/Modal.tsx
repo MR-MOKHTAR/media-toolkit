@@ -6,6 +6,32 @@ import { useTranslation } from "react-i18next";
 import { IconButton } from "./Button";
 import { cn } from "../../lib/cn";
 
+/**
+ * One frame for every tool card (download, compress, trim, convert, extract
+ * audio) and the other dialogs built on this Modal.
+ *
+ * - Width: a landscape rectangle that grows with the window but stops well
+ *   short of filling a large screen.
+ * - Height: starts at a modest minimum and grows with its content up to a
+ *   fixed maximum, which is always kept inside the window; past that only the
+ *   body scrolls, the card itself never stretches further.
+ *
+ * Every limit is wrapped in `min(..., 100vh/100vw - margin)` so a small window
+ * still gets a card that fits on screen.
+ */
+const MODAL_SIZE = {
+  regular: cn(
+    "w-[min(clamp(36rem,48vw,42rem),calc(100vw-2rem))]",
+    "min-h-[min(18rem,calc(100vh-3.5rem))]",
+    "max-h-[min(34rem,calc(100vh-3.5rem))]",
+  ),
+  wide: cn(
+    "w-[min(clamp(42rem,62vw,54rem),calc(100vw-2rem))]",
+    "min-h-[min(20rem,calc(100vh-3.5rem))]",
+    "max-h-[min(38rem,calc(100vh-3.5rem))]",
+  ),
+} as const;
+
 interface ModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -68,10 +94,7 @@ export function Modal({
           aria-describedby={description ? undefined : ""}
           className={cn(
             "fixed left-1/2 top-1/2 z-50 flex flex-col",
-            wide
-              ? "w-[min(clamp(44rem,82vw,76rem),calc(100vw-2rem))]"
-              : "w-[min(clamp(34rem,46vw,42rem),calc(100vw-2rem))]",
-            "max-h-[calc(100vh-3.5rem)]",
+            wide ? MODAL_SIZE.wide : MODAL_SIZE.regular,
             "-translate-x-1/2 -translate-y-1/2",
             "overflow-hidden rounded-xl border border-line bg-surface shadow-(--shadow-panel)",
             "data-[state=open]:animate-[scale-in_var(--duration-base)_var(--ease-out-quart)]",
@@ -98,7 +121,10 @@ export function Modal({
             </Dialog.Close>
           </header>
 
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+          {/* The body is the only part that scrolls: header and footer stay put,
+              and `shrink-0` on every child stops a section with its own
+              `overflow-hidden` from being squeezed (and clipped) instead. */}
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-5 py-4 [&>*]:shrink-0">
             {children}
           </div>
 
