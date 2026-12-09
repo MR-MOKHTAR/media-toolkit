@@ -10,7 +10,6 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
 import { Disclosure } from "../../../components/ui/Disclosure";
-import { TOOL_ICON } from "../../../app/tools";
 import { Modal } from "../../../components/ui/Modal";
 import type { ToastType } from "../../../types/feedback";
 import { describeAppError } from "../../jobs/errorText";
@@ -113,7 +112,7 @@ export function MediaToolForm({
   return (
     <Modal
       open
-      wide={config.wide}
+      layout={config.wide ? "editor" : "form"}
       keepOnOutsideClick={Boolean(file.path)}
       onOpenChange={(open) => {
         if (!open) onDone();
@@ -122,7 +121,6 @@ export function MediaToolForm({
       footer={
         <RunButton
           label={t(`tool_${config.kind}`)}
-          icon={TOOL_ICON[config.kind]}
           disabled={!ready}
           onClick={() => {
             const { args, title, detail, audioPreset } = config.toRequest({ ...context, t });

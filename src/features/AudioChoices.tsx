@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { SectionLabel } from "../components/ui/Card";
 import { Segmented, type SegmentedOption } from "../components/ui/Segmented";
+import { cn } from "../lib/cn";
 import { AUDIO_BITRATES, frequentChoices, preferences } from "./audioPreferences";
 
 export function AudioFormats<T extends string>({ label, value, options, onChange }: {
@@ -16,6 +17,7 @@ export function AudioFormats<T extends string>({ label, value, options, onChange
   );
   return (
     <Segmented
+      minOptionWidth="4.75rem"
       label={label}
       value={value}
       onChange={onChange}
@@ -27,11 +29,12 @@ export function AudioFormats<T extends string>({ label, value, options, onChange
   );
 }
 
-export function AudioBitrate({ value, onChange, ceiling = null, allowAuto = true }: {
+export function AudioBitrate({ value, onChange, ceiling = null, allowAuto = true, className }: {
   value: number;
   onChange: (rate: number) => void;
   ceiling?: number | null;
   allowAuto?: boolean;
+  className?: string;
 }) {
   const { t } = useTranslation();
   const rates = AUDIO_BITRATES.filter((rate) => ceiling === null || rate <= ceiling);
@@ -44,13 +47,13 @@ export function AudioBitrate({ value, onChange, ceiling = null, allowAuto = true
   }));
   if (allowAuto) options.unshift({ value: "0", label: t("audio_bitrate_auto"), badge: undefined });
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className={cn("flex flex-col gap-1.5", className)}>
       <SectionLabel>{t("audio_bitrate")}</SectionLabel>
       <Segmented
         label={t("audio_bitrate")}
         value={String(value)}
         onChange={(rate) => onChange(Number(rate))}
-        columns={options.length === 9 ? 3 : options.length <= 5 ? options.length : Math.ceil(options.length / 2)}
+        minOptionWidth="4.75rem"
         options={options}
       />
       {value > 0 && value <= 64 && <p className="text-xs text-fg-muted">{t("audio_mono_hint")}</p>}

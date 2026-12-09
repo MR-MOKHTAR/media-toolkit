@@ -41,8 +41,10 @@
   --radius-lg: 0.75rem;    /* 12 */
   --radius-xl: 0.875rem;   /* 14 */
 
-  /* Proportional container width shared by tool screens, tasks screen, and Settings */
+  /* Proportional container width shared by tool screens and the tasks screen */
   --container-fluid: clamp(38rem, 75vw, 90rem);
+  --form-dialog-max-height: min(42rem, calc(100dvh - 2rem));
+  --form-dialog-min-height: min(15rem, var(--form-dialog-max-height));
 
   /* Light theme — clean neutral desktop gray & white */
   --color-canvas: #f4f5f7;
