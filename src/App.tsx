@@ -16,6 +16,7 @@ import { MediaToolForm } from "./features/media/components/MediaToolForm";
 import { isMediaToolRoute, MEDIA_TOOLS } from "./features/media/tools";
 import { DragDropProvider } from "./features/media/useDragDrop";
 import { AppUpdateDialog } from "./features/settings/AppUpdateDialog";
+import { AppUpdateNotice } from "./features/settings/AppUpdateNotice";
 import { SettingsScreen } from "./features/settings/SettingsScreen";
 import { ToolScreen } from "./features/tools/ToolScreen";
 import { WelcomeDialog } from "./features/welcome/WelcomeDialog";
@@ -130,7 +131,13 @@ function Shell({ toasts, notify, dismiss, hold }: ReturnType<typeof useToast>) {
 
           <AppUpdateDialog />
 
-          <Toast toasts={toasts} isRtl={isRtl} onDismiss={dismiss} onHold={hold} />
+          <Toast
+            toasts={toasts}
+            isRtl={isRtl}
+            onDismiss={dismiss}
+            onHold={hold}
+            pinned={<AppUpdateNotice />}
+          />
 
           {needsWelcome && (
             <WelcomeDialog

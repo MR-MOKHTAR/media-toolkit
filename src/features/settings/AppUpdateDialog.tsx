@@ -16,23 +16,10 @@ import { ProgressBar } from "../../components/ui/ProgressBar";
 import { useAppUpdate } from "../../hooks/useAppUpdate";
 import { APP_VERSION } from "../../lib/appVersion";
 import { formatBytes, formatPercent } from "../../lib/format";
+import { releaseNoteItems } from "../../lib/releaseNotes";
 import { isActiveJob } from "../jobs/types";
 import { useJobs } from "../jobs/useJobs";
-
-function formatReleaseDate(raw: string | undefined, language: string): string | null {
-  if (!raw?.trim()) return null;
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) return null;
-  try {
-    return new Intl.DateTimeFormat(language, {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    }).format(parsed);
-  } catch {
-    return null;
-  }
-}
+import { formatReleaseDate, VersionCompare } from "./updateParts";
 
 export function AppUpdateDialog() {
   const { t, i18n } = useTranslation();
@@ -57,6 +44,7 @@ export function AppUpdateDialog() {
     () => formatReleaseDate(update?.date, i18n.language),
     [update?.date, i18n.language],
   );
+  const notes = useMemo(() => releaseNoteItems(update?.body), [update?.body]);
 
   if (!dialogOpen || !update) return null;
 
@@ -163,19 +151,7 @@ export function AppUpdateDialog() {
       icon={<ArrowUpCircle size={18} className="shrink-0 text-accent" />}
       footer={footer}
     >
-      {/* Keep the version arrow LTR in every locale so "1.9.0 -> 1.10.0" never reverses. */}
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span
-          dir="ltr"
-          className="inline-flex items-center gap-2 rounded-md border border-line bg-surface-soft px-2.5 py-1 text-xs tnum"
-        >
-          <span className="text-fg-muted">v{fromVersion}</span>
-          <span aria-hidden="true" className="text-fg-muted">
-            →
-          </span>
-          <span className="font-semibold text-accent">v{toVersion}</span>
-        </span>
-      </div>
+      <VersionCompare from={fromVersion} to={toVersion} />
 
       {hasRunningJobs && !installing && !installed && (
         <div className="flex items-start gap-2.5 rounded-lg border border-warning/35 bg-warning/10 px-3.5 py-2.5 text-xs leading-relaxed text-fg">
@@ -184,19 +160,26 @@ export function AppUpdateDialog() {
         </div>
       )}
 
-      {update.body?.trim() ? (
+      {notes.length > 0 && (
         <div className="flex flex-col gap-1.5">
           <span className="text-xs font-medium text-fg-muted">
             {t("update_release_notes")}
           </span>
-          <div
-            dir="auto"
-            className="max-h-60 overflow-y-auto whitespace-pre-wrap rounded-lg border border-line bg-surface-soft p-3.5 text-sm leading-relaxed text-fg-soft"
-          >
-            {update.body.trim()}
-          </div>
+          <ul className="flex max-h-60 flex-col gap-1.5 overflow-y-auto rounded-lg border border-line bg-surface-soft p-3.5 text-sm leading-relaxed text-fg-soft">
+            {notes.map((item) => (
+              <li key={item} className="flex items-start gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="mt-[0.6em] size-1 shrink-0 rounded-full bg-accent"
+                />
+                <span dir="auto" className="min-w-0">
+                  {item}
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
-      ) : null}
+      )}
 
       {installing && (
         <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-soft p-3.5">

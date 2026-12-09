@@ -16,6 +16,16 @@ import type { ToastAction, ToastType } from "../types/feedback";
 
 const AUTO_CHECK_STORAGE_KEY = "downloader-update-autocheck";
 const SKIPPED_VERSION_STORAGE_KEY = "downloader-update-skipped";
+const LAST_NOTICE_STORAGE_KEY = "downloader-update-last-notice";
+
+/**
+ * Shortest gap between two automatic "new version" notices. Releases can land
+ * several times a day; without this cap every one of them would interrupt the
+ * user. A manual "Check for updates" in Settings ignores it and always shows
+ * an available update. Change this one constant to widen or narrow the cap
+ * (e.g. `48 * 60 * 60 * 1000` for every two days).
+ */
+export const AUTO_NOTICE_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 /** Delay the first background check until the window has settled and startup
  *  IPC (tool status, job reconciliation) is out of the way. */
@@ -41,6 +51,8 @@ export interface AppUpdateState {
   error: string | null;
   autoCheck: boolean;
   skippedVersion: string | null;
+  /** The non-modal "new version" card raised by a background check. */
+  noticeOpen: boolean;
 }
 
 function readAutoCheck(): boolean {
@@ -82,6 +94,31 @@ function writeSkippedVersion(version: string | null): void {
   }
 }
 
+function readLastNoticeAt(): number | null {
+  try {
+    const stored = Number(localStorage.getItem(LAST_NOTICE_STORAGE_KEY));
+    return Number.isFinite(stored) && stored > 0 ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLastNoticeAt(at: number): void {
+  try {
+    localStorage.setItem(LAST_NOTICE_STORAGE_KEY, String(at));
+  } catch {
+    // Without storage the cap only holds for this session.
+  }
+}
+
+/** Whether the automatic notice may show now. A timestamp in the future
+ *  (the clock was moved back) counts as elapsed so it cannot block for days. */
+function autoNoticeAllowed(now = Date.now()): boolean {
+  const last = readLastNoticeAt();
+  if (last === null || last > now) return true;
+  return now - last >= AUTO_NOTICE_MIN_INTERVAL_MS;
+}
+
 let state: AppUpdateState = {
   currentVersion: APP_VERSION || null,
   checking: false,
@@ -95,6 +132,7 @@ let state: AppUpdateState = {
   error: null,
   autoCheck: readAutoCheck(),
   skippedVersion: readSkippedVersion(),
+  noticeOpen: false,
 };
 
 const listeners = new Set<() => void>();
@@ -141,7 +179,11 @@ async function loadCurrentVersion(): Promise<void> {
 
 export function openDialog(): void {
   if (!state.update) return;
-  setState({ dialogOpen: true, error: null });
+  setState({ dialogOpen: true, noticeOpen: false, error: null });
+}
+
+export function dismissNotice(): void {
+  setState({ noticeOpen: false });
 }
 
 export function closeDialog(): void {
@@ -159,6 +201,7 @@ export function skipVersion(): void {
   setState({
     skippedVersion: version ?? state.skippedVersion,
     dialogOpen: false,
+    noticeOpen: false,
   });
 }
 
@@ -205,22 +248,17 @@ export function checkForUpdate(opts?: { manual?: boolean }): Promise<void> {
         });
 
         if (isManual) {
-          setState({ dialogOpen: true });
+          // A manual check always shows what it found, whatever the cap says.
+          setState({ dialogOpen: true, noticeOpen: false });
         } else if (
           state.skippedVersion !== result.version &&
-          notifiedVersion !== result.version
+          notifiedVersion !== result.version &&
+          !state.dialogOpen &&
+          autoNoticeAllowed()
         ) {
           notifiedVersion = result.version;
-          notifier?.(
-            "info",
-            i18n.t("update_available_toast", { version: result.version }),
-            {
-              action: {
-                label: i18n.t("update_toast_action"),
-                onClick: () => openDialog(),
-              },
-            },
-          );
+          writeLastNoticeAt(Date.now());
+          setState({ noticeOpen: true });
         }
       } else {
         const previous = state.update;
@@ -231,6 +269,7 @@ export function checkForUpdate(opts?: { manual?: boolean }): Promise<void> {
         setState({
           update: null,
           availableVersion: null,
+          noticeOpen: false,
         });
 
         if (isManual) {
@@ -309,6 +348,7 @@ const ACTIONS = {
   checkForUpdate,
   openDialog,
   closeDialog,
+  dismissNotice,
   skipVersion,
   installUpdate,
   restartApp,
