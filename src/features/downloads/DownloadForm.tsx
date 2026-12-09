@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import { Card, ControlGroup, Field, SectionLabel } from "../../components/ui/Card";
 import { IconButton } from "../../components/ui/Button";
 import { Disclosure } from "../../components/ui/Disclosure";
+import { TOOL_ICON } from "../../app/tools";
 import { Modal } from "../../components/ui/Modal";
 import { Segmented } from "../../components/ui/Segmented";
 import { TextArea } from "../../components/ui/TextArea";
@@ -258,6 +259,7 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
       title={t("tool_download")}
       footer={
         <RunButton
+          icon={TOOL_ICON.download}
           label={
             batch
               ? t("batch_start", { links: formatCount(links.length, i18n.language) })
@@ -268,11 +270,11 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
         />
       }
     >
-      <div className="grid min-w-0 items-center gap-3 @3xl:grid-cols-5">
+      <div className="grid min-w-0 items-end gap-3 @3xl:grid-cols-5">
         <Field
           label={t("url_label")}
           htmlFor="download-url"
-          className="@3xl:col-span-3 @3xl:only:col-span-full"
+          className="@3xl:col-span-3"
         >
           {batch ? (
             <TextArea
@@ -341,13 +343,24 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
             </div>
           )}
         </Field>
-        {(info || probing || probeFailed) && (
+        {info || probing || probeFailed ? (
           <div className="min-w-0 @3xl:col-span-2">
             {info || probing ? (
               <LinkPreview info={info} kind={fileKind} probing={probing} />
             ) : (
               <UnknownLinkPreview link={link} />
             )}
+          </div>
+        ) : (
+          // Holds the preview's place on a wide card, so the link field keeps a
+          // comfortable width instead of running edge to edge, and does not jump
+          // sideways when the preview arrives.
+          <div
+            aria-hidden="true"
+            className="hidden min-h-16 items-center justify-center gap-2 rounded-lg border border-dashed border-line px-4 py-3 text-center text-xs text-fg-muted @3xl:col-span-2 @3xl:flex"
+          >
+            <Link2 size={14} className="shrink-0" />
+            {t("download_preview_placeholder")}
           </div>
         )}
       </div>
