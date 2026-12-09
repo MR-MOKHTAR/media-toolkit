@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -58,6 +58,7 @@ export function Modal({
   className,
 }: ModalProps) {
   const { t } = useTranslation();
+  const { bodyRef, contentRef, moreBelow, measure } = useMoreBelow(open);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -121,15 +122,31 @@ export function Modal({
             </Dialog.Close>
           </header>
 
-          {/* The body is the only part that scrolls: header and footer stay put,
-              and `shrink-0` on every child stops a section with its own
-              `overflow-hidden` from being squeezed (and clipped) instead. */}
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-5 py-4 [&>*]:shrink-0">
-            {children}
+          {/* The body is the only part that scrolls; header and action stay put. */}
+          <div
+            ref={bodyRef}
+            onScroll={measure}
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          >
+            <div
+              ref={contentRef}
+              className={cn("flex flex-col gap-4 px-5 pt-4", footer ? "pb-6" : "pb-5")}
+            >
+              {children}
+            </div>
           </div>
 
+          {/* The action belongs to the card, not to a separate bar: same surface,
+              no divider at rest. A hairline and a soft shadow appear only while
+              content is hidden beneath it, so the user knows there is more. */}
           {footer && (
-            <div className="shrink-0 border-t border-line bg-surface-soft px-5 py-3.5">
+            <div
+              className={cn(
+                "relative shrink-0 px-5 pb-5 pt-1",
+                "transition-shadow duration-(--duration-fast)",
+                moreBelow && "border-t border-line pt-4 shadow-[0_-10px_16px_-14px_rgb(0_0_0/0.45)]",
+              )}
+            >
               {footer}
             </div>
           )}
@@ -137,4 +154,43 @@ export function Modal({
       </Dialog.Portal>
     </Dialog.Root>
   );
+}
+
+/**
+ * Whether the scrolling body has content hidden below its fold. Re-measured on
+ * scroll and whenever the body or its content changes size (an option opening,
+ * a preview loading), so the action's divider is only drawn when it means
+ * something.
+ */
+function useMoreBelow(open: boolean) {
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
+
+  const measure = useCallback(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    setMoreBelow(body.scrollHeight - body.scrollTop - body.clientHeight > 1);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    // The portal mounts after this effect's first pass; wait a frame for it.
+    let observer: ResizeObserver | undefined;
+    const frame = requestAnimationFrame(() => {
+      const body = bodyRef.current;
+      const content = contentRef.current;
+      if (!body || !content) return;
+      observer = new ResizeObserver(measure);
+      observer.observe(body);
+      observer.observe(content);
+      measure();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
+  }, [open, measure]);
+
+  return { bodyRef, contentRef, moreBelow, measure };
 }

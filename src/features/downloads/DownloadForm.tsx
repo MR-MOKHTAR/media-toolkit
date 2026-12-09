@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import { Card, ControlGroup, Field, SectionLabel } from "../../components/ui/Card";
 import { IconButton } from "../../components/ui/Button";
 import { Disclosure } from "../../components/ui/Disclosure";
+import { TOOL_ICON } from "../../app/tools";
 import { Modal } from "../../components/ui/Modal";
 import { Segmented } from "../../components/ui/Segmented";
 import { TextArea } from "../../components/ui/TextArea";
@@ -258,6 +259,7 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
       title={t("tool_download")}
       footer={
         <RunButton
+          icon={TOOL_ICON.download}
           label={
             batch
               ? t("batch_start", { links: formatCount(links.length, i18n.language) })

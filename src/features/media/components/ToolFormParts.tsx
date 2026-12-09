@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Folder, Upload } from "lucide-react";
+import { Folder, Upload, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useNavigation, type SettingsSection } from "../../../app/navigation";
@@ -176,12 +176,18 @@ export function PreferenceRow({
   );
 }
 
+/**
+ * The one action of a tool card: full width at the foot of the card, carrying
+ * the tool's own mark so it reads as "do this tool" rather than a generic OK.
+ */
 export function RunButton({
   label,
+  icon: Icon,
   disabled,
   onClick,
 }: {
   label: string;
+  icon?: LucideIcon;
   disabled: boolean;
   onClick: () => void;
 }) {
@@ -191,6 +197,7 @@ export function RunButton({
       size="lg"
       disabled={disabled}
       onClick={onClick}
+      icon={Icon ? <Icon size={18} strokeWidth={2} /> : undefined}
       className="w-full"
     >
       {label}
