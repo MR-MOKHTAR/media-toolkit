@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import { Card, ControlGroup, Field, SectionLabel } from "../../components/ui/Card";
 import { IconButton } from "../../components/ui/Button";
 import { Disclosure } from "../../components/ui/Disclosure";
+import { TOOL_ICON } from "../../app/tools";
 import { Modal } from "../../components/ui/Modal";
 import { Segmented } from "../../components/ui/Segmented";
 import { TextArea } from "../../components/ui/TextArea";
@@ -54,7 +55,6 @@ interface Props {
 
 export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, onDone }: Props) {
   const { t, i18n } = useTranslation();
-  const isRtl = i18n.dir() === "rtl";
   const [url, setUrl] = useState(initialUrl ?? "");
   const { settings, update } = downloadSettings;
   const [typeOverride, setTypeOverride] = useState<"video" | "audio" | null>(null);
@@ -255,9 +255,11 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
         if (!open) onDone();
       }}
       keepOnOutsideClick={validLink}
+      layout="form"
       title={t("tool_download")}
       footer={
         <RunButton
+          icon={TOOL_ICON.download}
           label={
             batch
               ? t("batch_start", { links: formatCount(links.length, i18n.language) })
@@ -268,74 +270,102 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
         />
       }
     >
-      <Field label={t("url_label")} htmlFor="download-url">
-        {batch ? (
-          <TextArea
-            ref={areaRef}
-            id="download-url"
-            value={url}
-            onChange={(event) => setUrl(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-                event.preventDefault();
-                submit();
-              }
-            }}
-            rows={Math.min(6, Math.max(3, links.length + 1))}
-            dir="ltr"
-            spellCheck={false}
-            placeholder={t("url_placeholder")}
-          />
-        ) : (
-          <div className="relative">
-            <Link2
-              size={16}
-              className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 text-fg-muted"
-            />
-            <TextInput
-              ref={inputRef}
+      {/* A faint inner card: just enough to show the link and its preview are
+          one unit sharing one width, without competing with the options. */}
+      <div className="grid min-w-0 items-end gap-3 rounded-lg border border-line/60 bg-surface-soft/50 p-3 @3xl:grid-cols-5">
+        <Field
+          label={t("url_label")}
+          htmlFor="download-url"
+          className="@3xl:col-span-3"
+        >
+          {batch ? (
+            <TextArea
+              ref={areaRef}
               id="download-url"
-              type="url"
               value={url}
               onChange={(event) => setUrl(event.target.value)}
-              onPaste={(event) => {
-                const text = event.clipboardData.getData("text");
-                const input = event.currentTarget;
-                const replacing =
-                  input.selectionStart === 0 && input.selectionEnd === input.value.length;
-                const several = allUrlsIn(replacing ? text : `${url}\n${text}`);
-                if (several.length > 1) {
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
                   event.preventDefault();
-                  setUrl(several.join("\n"));
-                  return;
+                  submit();
                 }
-                const found = firstUrlIn(text);
-                if (!found || found === text.trim()) return;
-                event.preventDefault();
-                setUrl(found);
               }}
-              onKeyDown={(event) => event.key === "Enter" && submit()}
+              rows={Math.min(6, Math.max(3, links.length + 1))}
+              dir="ltr"
+              spellCheck={false}
               placeholder={t("url_placeholder")}
-              dir={url ? "ltr" : i18n.dir()}
-              className={cn("h-11", isRtl ? "pl-10 pr-10" : "pl-10 pr-10")}
             />
-            <div className="absolute end-1.5 top-1/2 -translate-y-1/2">
-              {url ? (
-                <IconButton label={t("remove")} onClick={() => setUrl("")}>
-                  <X size={15} />
-                </IconButton>
-              ) : (
-                <IconButton
-                  label={t("composer_paste")}
-                  onClick={() => void pasteFromClipboard()}
-                >
-                  <ClipboardPaste size={15} />
-                </IconButton>
-              )}
+          ) : (
+            <div className="relative">
+              <Link2
+                size={16}
+                className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 text-fg-muted"
+              />
+              <TextInput
+                ref={inputRef}
+                id="download-url"
+                type="url"
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+                onPaste={(event) => {
+                  const text = event.clipboardData.getData("text");
+                  const input = event.currentTarget;
+                  const replacing =
+                    input.selectionStart === 0 && input.selectionEnd === input.value.length;
+                  const several = allUrlsIn(replacing ? text : `${url}\n${text}`);
+                  if (several.length > 1) {
+                    event.preventDefault();
+                    setUrl(several.join("\n"));
+                    return;
+                  }
+                  const found = firstUrlIn(text);
+                  if (!found || found === text.trim()) return;
+                  event.preventDefault();
+                  setUrl(found);
+                }}
+                onKeyDown={(event) => event.key === "Enter" && submit()}
+                placeholder={t("url_placeholder")}
+                dir={url ? "ltr" : i18n.dir()}
+                className="h-11 px-10"
+              />
+              <div className="absolute end-1.5 top-1/2 -translate-y-1/2">
+                {url ? (
+                  <IconButton label={t("remove")} onClick={() => setUrl("")}>
+                    <X size={15} />
+                  </IconButton>
+                ) : (
+                  <IconButton
+                    label={t("composer_paste")}
+                    onClick={() => void pasteFromClipboard()}
+                  >
+                    <ClipboardPaste size={15} />
+                  </IconButton>
+                )}
+              </div>
             </div>
+          )}
+        </Field>
+        {info || probing || probeFailed ? (
+          <div className="min-w-0 @3xl:col-span-2">
+            {info || probing ? (
+              <LinkPreview info={info} kind={fileKind} probing={probing} />
+            ) : (
+              <UnknownLinkPreview link={link} />
+            )}
+          </div>
+        ) : (
+          // Holds the preview's place on a wide card, so the link field keeps a
+          // comfortable width instead of running edge to edge, and does not jump
+          // sideways when the preview arrives.
+          <div
+            aria-hidden="true"
+            className="hidden min-h-16 items-center justify-center gap-2 rounded-lg border border-dashed border-line px-4 py-3 text-center text-xs text-fg-muted @3xl:col-span-2 @3xl:flex"
+          >
+            <Link2 size={14} className="shrink-0" />
+            {t("download_preview_placeholder")}
           </div>
         )}
-      </Field>
+      </div>
 
       {batch && (
         <BatchList
@@ -346,11 +376,6 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
           }
         />
       )}
-
-      {(info || probing) && (
-        <LinkPreview info={info} kind={fileKind} probing={probing} />
-      )}
-      {!info && !probing && probeFailed && <UnknownLinkPreview link={link} />}
 
       {validLink && !optionsReady && isOnline && (
         <p className="flex items-center gap-1.5 text-xs text-fg-muted" role="status">
@@ -364,45 +389,45 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
       )}
 
       {validLink && !isFile && (youtube || optionsReady) && (
-        <div className="flex flex-col gap-1.5">
-          <SectionLabel>{t("download_as")}</SectionLabel>
-          <Segmented
-            label={t("download_as")}
-            value={mediaType}
-            onChange={setMediaType}
-            options={[
-              {
-                value: "video",
-                label: t("download_type_video"),
-                icon: <Video size={16} />,
-              },
-              {
-                value: "audio",
-                label: t("download_type_audio"),
-                icon: <Music2 size={16} />,
-              },
-            ]}
-          />
+        <div className="grid items-start gap-x-5 gap-y-4 @2xl:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)]">
+          <ControlGroup>
+            <SectionLabel>{t("download_as")}</SectionLabel>
+            <Segmented
+              label={t("download_as")}
+              value={mediaType}
+              onChange={setMediaType}
+              className="[&>button]:min-h-11 [&>button]:flex-row [&>button]:gap-2 [&>button]:px-2"
+              options={[
+                {
+                  value: "video",
+                  label: t("download_type_video"),
+                  icon: <Video size={16} className="shrink-0" />,
+                },
+                {
+                  value: "audio",
+                  label: t("download_type_audio"),
+                  icon: <Music2 size={16} className="shrink-0" />,
+                },
+              ]}
+            />
+          </ControlGroup>
+          {mediaType === "audio" ? (
+            <AudioFormatPicker
+              summary={summary}
+              durationSecs={info?.durationSecs ?? null}
+              settings={settings}
+              update={update}
+              language={i18n.language}
+            />
+          ) : (
+            <VideoQualityPicker
+              summary={summary}
+              settings={settings}
+              update={update}
+              language={i18n.language}
+            />
+          )}
         </div>
-      )}
-
-      {validLink && !isFile && mediaType === "audio" && (youtube || optionsReady) && (
-        <AudioFormatPicker
-          summary={summary}
-          durationSecs={info?.durationSecs ?? null}
-          settings={settings}
-          update={update}
-          language={i18n.language}
-        />
-      )}
-
-      {validLink && !isFile && mediaType === "video" && (youtube || optionsReady) && (
-        <VideoQualityPicker
-          summary={summary}
-          settings={settings}
-          update={update}
-          language={i18n.language}
-        />
       )}
 
       {isFile ? (
@@ -529,7 +554,7 @@ function LinkPreview({
           </div>
         ) : (
           <>
-            <p dir="auto" className="truncate text-start text-sm font-medium text-fg" title={info?.title}>
+            <p dir="auto" className="line-clamp-2 text-start text-sm font-medium text-fg [overflow-wrap:anywhere]" title={info?.title}>
               {info?.title}
             </p>
             <p className="truncate text-xs text-fg-muted">

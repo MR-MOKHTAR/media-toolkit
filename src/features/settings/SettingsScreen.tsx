@@ -162,8 +162,7 @@ export function SettingsScreen({
           aria-describedby=""
           className={cn(
             "fixed left-1/2 top-1/2 z-50 flex flex-col",
-            "w-[min(calc(100vw-2rem),var(--container-fluid))] sm:w-[min(calc(100vw-3rem),var(--container-fluid))]",
-            "h-[min(calc(100vh-3.5rem),clamp(34rem,78vh,48rem))]",
+            "min-h-(--form-dialog-min-height) max-h-(--form-dialog-max-height) w-[min(76rem,calc(100vw-2rem))]",
             "-translate-x-1/2 -translate-y-1/2",
             "overflow-hidden rounded-xl border border-line bg-surface shadow-(--shadow-panel)",
             "data-[state=open]:animate-[scale-in_var(--duration-base)_var(--ease-out-quart)]",
@@ -182,7 +181,7 @@ export function SettingsScreen({
             </Dialog.Close>
           </header>
 
-          <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+          <div className="flex min-h-0 flex-auto flex-col sm:flex-row">
             <div
               role="tablist"
               aria-label={t("settings_sections")}
@@ -223,7 +222,7 @@ export function SettingsScreen({
               role="tabpanel"
               id={`settings-panel-${active}`}
               aria-labelledby={`settings-tab-${active}`}
-              className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-6 lg:px-8"
+              className="flex min-h-0 min-w-0 flex-auto flex-col gap-5 overflow-y-auto overscroll-y-contain p-5 [scrollbar-gutter:stable] *:shrink-0 lg:px-8"
             >
               <div className="flex flex-col gap-1 border-b border-line pb-3">
                 <h2 className="text-base font-semibold text-fg">{t(definition.labelKey)}</h2>

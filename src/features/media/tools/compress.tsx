@@ -250,7 +250,7 @@ function LevelList({
   const { t } = useTranslation();
 
   return (
-    <div role="radiogroup" aria-label={t("compress_pick")} className="flex flex-col gap-2">
+    <div role="radiogroup" aria-label={t("compress_pick")} className="grid gap-2 @2xl:grid-cols-2">
       {items.map(({ key, title, tag, hint, bytes }) => {
         const on = activeKey === key;
         const saving = bytes && sourceBytes ? (1 - bytes / sourceBytes) * 100 : 0;
@@ -262,7 +262,7 @@ function LevelList({
             aria-checked={on}
             onClick={() => onPick(key)}
             className={cn(
-              "flex items-center gap-3 rounded-md border px-3.5 py-2.5 text-start transition-colors duration-(--duration-fast)",
+              "flex min-w-0 items-center gap-3 rounded-md border px-3.5 py-2.5 text-start transition-colors duration-(--duration-fast) @2xl:odd:last:col-span-full",
               on
                 ? "border-accent bg-accent-soft"
                 : "border-line bg-surface hover:border-line-strong hover:bg-surface-hover",
@@ -298,7 +298,7 @@ function LevelList({
                   </span>
                 )}
               </span>
-              <span className="truncate text-xs text-fg-muted">{hint}</span>
+              <span className="text-xs text-fg-muted">{hint}</span>
             </span>
             {bytes > 0 && (
               <span className="flex shrink-0 flex-col items-end">
@@ -479,7 +479,7 @@ function VideoCompress({
           <Labeled label={`${t("format_audio")} · ${t("audio_bitrate")}`}>
             <Segmented
               label={t("audio_bitrate")}
-              columns={3}
+              minOptionWidth="4.75rem"
               value={state.videoAudioKbps === null ? "auto" : String(state.videoAudioKbps)}
               onChange={(next) =>
                 set({ videoAudioKbps: next === "auto" ? null : Number(next) })

@@ -125,6 +125,7 @@ function ExtractAudioControls({
           <SectionLabel>{t("audio_track")}</SectionLabel>
           <Segmented
             label={t("audio_track")}
+            minOptionWidth="9rem"
             value={String(state.track)}
             onChange={(value) => setState((current) => ({ ...current, track: Number(value) }))}
             options={info.audioStreams!.map((stream, index) => ({

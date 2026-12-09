@@ -382,6 +382,7 @@
   "try_again": "دوباره امتحان کنید",
   "url_label": "لینک",
   "url_placeholder": "لینک را اینجا بچسبانید…",
+  "download_preview_placeholder": "عنوان و جزئیات لینک اینجا نمایش داده می‌شود",
   "video_codec": "کدک ویدیو",
   "video_codec_av1": "AV1",
   "video_codec_av1_hint": "کم‌حجم‌ترین، کندتر",
