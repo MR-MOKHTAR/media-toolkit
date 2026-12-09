@@ -270,7 +270,9 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
         />
       }
     >
-      <div className="grid min-w-0 items-end gap-3 @3xl:grid-cols-5">
+      {/* A faint inner card: just enough to show the link and its preview are
+          one unit sharing one width, without competing with the options. */}
+      <div className="grid min-w-0 items-end gap-3 rounded-lg border border-line/60 bg-surface-soft/50 p-3 @3xl:grid-cols-5">
         <Field
           label={t("url_label")}
           htmlFor="download-url"
