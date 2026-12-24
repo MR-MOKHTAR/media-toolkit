@@ -141,6 +141,24 @@ function TrimControls({ path, info, state, setState, folderRow }: MediaToolConte
     };
   }, [audioEl]);
 
+  // In "remove the silences" the preview plays what will be left: it jumps over
+  // each stretch that is about to be cut. By frame rather than by `timeupdate`,
+  // which fires four times a second and would let a quarter second of every cut
+  // through.
+  useEffect(() => {
+    if (!audioEl || !playing || state.mode !== "silences" || !keep) return;
+    let frame = requestAnimationFrame(function skip() {
+      const at = audioEl.currentTime;
+      const next = keep.find(([, end]) => end > at);
+      if (!next) audioEl.pause();
+      else {
+        if (next[0] > at + 0.02 && !audioEl.seeking) audioEl.currentTime = next[0];
+        frame = requestAnimationFrame(skip);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [audioEl, playing, state.mode, keep]);
+
   const togglePlay = () => {
     if (!audioEl) return;
     if (!audioEl.paused) {
@@ -153,6 +171,8 @@ function TrimControls({ path, info, state, setState, folderRow }: MediaToolConte
       stopAt.current = state.end;
     } else {
       stopAt.current = null;
+      const last = keep?.[keep.length - 1];
+      if (last && audioEl.currentTime >= last[1] - 0.05) audioEl.currentTime = 0;
     }
     void audioEl.play().catch(onAudioError);
   };
@@ -232,7 +252,7 @@ function TrimControls({ path, info, state, setState, folderRow }: MediaToolConte
           <ToolButton
             onClick={togglePlay}
             disabled={!src || !analysis}
-            label={playing ? t("trim_pause") : state.mode === "range" ? t("trim_play_selection") : t("trim_play")}
+            label={playing ? t("trim_pause") : state.mode === "range" ? t("trim_play_selection") : t("trim_play_result")}
             primary
           >
             {playing ? <Pause size={14} /> : <Play size={14} />}
@@ -396,6 +416,7 @@ export const trimTool: MediaToolConfig<TrimState> = {
     keep: null,
     advancedOpen: false,
   },
+  perFile: { start: 0, end: 0, keep: null },
   Controls: TrimControls,
   isReady: ({ state }) =>
     state.mode === "silences" ? Boolean(state.keep && state.keep.length > 0) : state.end > state.start,

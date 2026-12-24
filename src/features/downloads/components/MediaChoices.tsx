@@ -8,13 +8,14 @@ import { Disclosure } from "../../../components/ui/Disclosure";
 import { Select } from "../../../components/ui/Select";
 import { TextInput } from "../../../components/ui/TextInput";
 import { cn } from "../../../lib/cn";
-import { formatBytes } from "../../../lib/format";
+import { formatBytes, formatCount } from "../../../lib/format";
 import { AudioBitrate, AudioFormats } from "../../AudioChoices";
 import type { MediaSummary } from "../../jobs/types";
 import {
   audioSizeBytes,
   clockOf,
-  secondsOf,
+  rankLanguages,
+  sectionOf,
   videoSize,
 } from "../downloadChoices";
 import {
@@ -23,6 +24,9 @@ import {
   qualityLabel,
   type DownloadSettings,
 } from "../useDownloadSettings";
+
+/** Caption languages shown before "more". */
+const LANGUAGES_SHOWN = 6;
 
 type Update = <K extends keyof DownloadSettings>(key: K, value: DownloadSettings[K]) => void;
 
@@ -124,14 +128,22 @@ export function MoreOptions({
   onSectionChange: (section: { start: string; end: string } | null) => void;
   folderRow?: ReactNode;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const video = mediaType === "video";
+  const [allLanguages, setAllLanguages] = useState(false);
 
   const available = [
     ...(summary?.subtitles.map((sub) => sub.lang) ?? []),
     ...(summary?.autoCaptions ?? []),
   ].filter((lang, index, all) => all.indexOf(lang) === index);
-  const subtitleChoices = available.length > 0 ? available.slice(0, 6) : ["fa", "en", "ar"];
+  // Ranked by what was chosen when the list appeared, not by each click in it:
+  // a language must not jump to the front from under the pointer.
+  const [chosenBefore] = useState(settings.subtitleLangs);
+  const ranked = available.length > 0
+    ? rankLanguages(available, chosenBefore, i18n.language)
+    : ["fa", "en", "ar"];
+  const subtitleChoices = allLanguages ? ranked : ranked.slice(0, LANGUAGES_SHOWN);
+  const hiddenLanguages = ranked.length - subtitleChoices.length;
 
   const summaryLine = [
     video && settings.subtitleLangs.length > 0
@@ -186,6 +198,15 @@ export function MoreOptions({
                 </button>
               );
             })}
+            {hiddenLanguages > 0 && (
+              <button
+                type="button"
+                onClick={() => setAllLanguages(true)}
+                className="rounded-sm px-2 py-1 text-xs font-medium text-accent transition-colors duration-(--duration-fast) hover:bg-accent-soft"
+              >
+                {t("subtitles_more", { languages: formatCount(hiddenLanguages, i18n.language) })}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -212,9 +233,7 @@ function SectionRange({
     if (section) setDraft(section);
   }, [section]);
 
-  const start = secondsOf(draft.start);
-  const end = secondsOf(draft.end);
-  const valid = start !== null && end !== null && end > start && end <= durationSecs + 1;
+  const valid = sectionOf(draft, durationSecs) !== null;
 
   return (
     <div className="flex flex-col gap-2">

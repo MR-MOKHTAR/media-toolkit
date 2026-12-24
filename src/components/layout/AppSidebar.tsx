@@ -119,12 +119,13 @@ export function AppSidebar({
         <p
           title={t("app_version", { version: APP_VERSION })}
           className={cn(
-            "shrink-0 truncate pb-1 text-[11px] leading-4 text-fg-muted select-text",
-            collapsed ? "text-center" : "ps-2.5 text-start",
+            "shrink-0 pb-1 leading-4 whitespace-nowrap text-fg-muted select-text",
+            // The collapsed rail is 40px inside: the number alone, a size down.
+            collapsed ? "text-center text-[10px]" : "ps-2.5 text-start text-[11px]",
           )}
         >
           <span dir="ltr" className="tnum">
-            v{APP_VERSION}
+            {collapsed ? APP_VERSION : `v${APP_VERSION}`}
           </span>
         </p>
       )}

@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { useNavigation, type SettingsSection } from "../../../app/navigation";
 import { Badge } from "../../../components/ui/Badge";
 import { Button } from "../../../components/ui/Button";
-import { SectionLabel } from "../../../components/ui/Card";
 import { cn } from "../../../lib/cn";
 import { fileNameOf, formatBytes, formatDuration } from "../../../lib/format";
 import {
@@ -78,24 +77,30 @@ export function FileDropZone({
         <Icon size={17} />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-fg" title={path}>
-          {fileNameOf(path)}
-        </p>
-        <p className="text-xs text-fg-muted tnum" dir="ltr">
-          {loading
-            ? t("reading_file")
-            : info
-              ? [
-                  info.video
-                    ? `${info.video.width}×${info.video.height}`
-                    : null,
-                  formatDuration(info.durationSecs),
-                  formatBytes(info.sizeBytes, "en"),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
-              : "—"}
-        </p>
+        {/* Each line reads, and is cut, in its own direction, but starts on the
+            card's side: a flex row places it, and its own `dir` lays it out. */}
+        <div className="flex">
+          <p dir="auto" className="min-w-0 truncate text-sm font-medium text-fg" title={path}>
+            {fileNameOf(path)}
+          </p>
+        </div>
+        <div className="flex">
+          <p className="text-xs text-fg-muted tnum" dir={loading ? "auto" : "ltr"}>
+            {loading
+              ? t("reading_file")
+              : info
+                ? [
+                    info.video
+                      ? `${info.video.width}×${info.video.height}`
+                      : null,
+                    formatDuration(info.durationSecs),
+                    formatBytes(info.sizeBytes, "en"),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : "—"}
+          </p>
+        </div>
       </div>
       <Button variant="ghost" size="sm" onClick={onBrowse}>
         {t("change")}
@@ -202,55 +207,6 @@ export function RunButton({
     >
       {label}
     </Button>
-  );
-}
-
-export function FormatGroup({
-  title,
-  formats,
-  value,
-  onChange,
-  disabled,
-  disabledHint,
-}: {
-  title: string;
-  formats: string[];
-  value: string;
-  onChange: (format: string) => void;
-  disabled?: boolean;
-  disabledHint?: string;
-}) {
-  return (
-    <div className="flex flex-col gap-2">
-      <SectionLabel>
-        {title}
-        {disabled && disabledHint && (
-          <span className="ms-2 text-xs font-normal text-fg-muted">
-            {disabledHint}
-          </span>
-        )}
-      </SectionLabel>
-      <div className="flex flex-wrap gap-2">
-        {formats.map((format) => (
-          <button
-            key={format}
-            type="button"
-            disabled={disabled}
-            aria-pressed={value === format}
-            onClick={() => onChange(format)}
-            className={cn(
-              "rounded-md border px-3 py-1.5 text-sm uppercase transition-colors duration-(--duration-fast)",
-              "disabled:cursor-not-allowed disabled:opacity-disabled",
-              value === format
-                ? "border-accent bg-accent-soft font-medium text-accent"
-                : "border-line bg-surface text-fg-soft hover:enabled:border-line-strong hover:enabled:bg-surface-hover",
-            )}
-          >
-            {format}
-          </button>
-        ))}
-      </div>
-    </div>
   );
 }
 

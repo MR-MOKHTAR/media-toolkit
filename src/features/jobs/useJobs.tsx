@@ -175,7 +175,9 @@ export function JobsProvider({
     let disposed = false;
     let busy = false;
     const refresh = async () => {
-      if (busy) return;
+      // Nobody is looking at a hidden window, and this touches every finished
+      // file on the list. Coming back to it refreshes at once.
+      if (busy || document.hidden) return;
       const jobs = selectJobs(stateRef.current).filter((job) => job.state === "completed" && job.outputPath);
       busy = true;
       try {
@@ -197,10 +199,12 @@ export function JobsProvider({
     void refresh();
     const timer = window.setInterval(refresh, 3000);
     window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
       disposed = true;
       window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
     };
   }, [completedCount]);
 
@@ -650,6 +654,28 @@ export function JobsProvider({
     [notify, t],
   );
 
+  const remove = useCallback(
+    async (id: string) => {
+      const job = stateRef.current.byId[id];
+      if (job?.state === "completed" && job.outputPath) {
+        try {
+          const [file] = await ipc.syncOutputs([{ path: job.outputPath, identity: job.outputIdentity }]);
+          if (file?.path && file.identity) {
+            if (!(await ipc.confirmRemoval(t("trash_output_confirm", { path: file.path })))) return;
+            await ipc.trashOutput(file.path, file.identity);
+          } else if (!(await ipc.confirmRemoval(t("remove_history_only")))) {
+            return;
+          }
+        } catch {
+          notify("error", t("trash_output_failed"));
+          return;
+        }
+      }
+      dispatch({ type: "remove", id });
+    },
+    [notify, t],
+  );
+
   announceRef.current = (payload) => {
     if (
       payload.state !== "completed" &&
@@ -717,24 +743,7 @@ export function JobsProvider({
       cancelAll,
       retry,
       retryFailed,
-      remove: async (id) => {
-        const job = stateRef.current.byId[id];
-        if (job?.state === "completed" && job.outputPath) {
-          try {
-            const [file] = await ipc.syncOutputs([{ path: job.outputPath, identity: job.outputIdentity }]);
-            if (file?.path && file.identity) {
-              if (!(await ipc.confirmRemoval(t("trash_output_confirm", { path: file.path })))) return;
-              await ipc.trashOutput(file.path, file.identity);
-            } else if (!(await ipc.confirmRemoval(t("remove_history_only")))) {
-              return;
-            }
-          } catch {
-            notify("error", t("trash_output_failed"));
-            return;
-          }
-        }
-        dispatch({ type: "remove", id });
-      },
+      remove,
       select: (id) => dispatch({ type: "select", id }),
       clearFinished: () => dispatch({ type: "clearFinished" }),
       reveal,
@@ -742,8 +751,6 @@ export function JobsProvider({
     }),
     [
       state,
-      notify,
-      t,
       beginJob,
       discardJob,
       startDownload,
@@ -752,6 +759,7 @@ export function JobsProvider({
       cancelAll,
       retry,
       retryFailed,
+      remove,
       reveal,
       open,
     ],

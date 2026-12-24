@@ -47,12 +47,15 @@ export function JobList({
             retrying={retrying.has(job.id)}
             showTool={showTool}
             now={now}
-            onCancel={(id) => void cancel(id)}
+            // Passed as they are, never wrapped: `JobCard` is memoised, and a
+            // new arrow per render redrew every row of the list each time one
+            // download reported progress.
+            onCancel={cancel}
             onRemove={remove}
-            onReveal={(path) => void reveal(path)}
-            onOpen={(path) => void open(path)}
+            onReveal={reveal}
+            onOpen={open}
             onOpenInTool={openInTool}
-            onRetry={(id) => void retry(id)}
+            onRetry={retry}
           />
         </li>
       ))}

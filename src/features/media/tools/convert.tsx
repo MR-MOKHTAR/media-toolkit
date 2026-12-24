@@ -12,7 +12,10 @@ import { presetOf, rateOptions } from "../../audioPreferences";
 import { sourceKbps } from "../components/AudioOptions";
 import { SectionLabel } from "../../../components/ui/Card";
 import { RangeSlider } from "../components/RangeSlider";
-import { FormatGroup } from "../components/ToolFormParts";
+import { Segmented } from "../../../components/ui/Segmented";
+import { cn } from "../../../lib/cn";
+import { formatCount } from "../../../lib/format";
+import { extensionOf } from "../../../lib/mediaKind";
 import { defaultOutputName } from "../useMediaJob";
 
 const VIDEO_FORMATS = ["mp4", "mkv", "mov", "webm"];
@@ -41,7 +44,7 @@ const kindOf = (format: string): Kind =>
 
 const ANIMATION_DEFAULT_SECS = 8;
 
-function ConvertControls({ path, info, state, setState }: MediaToolContext<ConvertState>) {
+function ConvertControls({ path, info, state, setState, language }: MediaToolContext<ConvertState>) {
   const { t } = useTranslation();
   const [preview, setPreview] = useState<ConvertPreview | null>(null);
   const set = (patch: Partial<ConvertState>) => setState((current) => ({ ...current, ...patch }));
@@ -87,19 +90,24 @@ function ConvertControls({ path, info, state, setState }: MediaToolContext<Conve
   return (
     <div className="flex flex-col gap-3.5">
       {info.video && (
-        <div className="grid gap-x-5 gap-y-3.5 @2xl:grid-cols-2">
-          <FormatGroup
-            title={t("format_video")}
-            formats={VIDEO_FORMATS}
-            value={state.format}
-            onChange={(format) => set({ format })}
-          />
-          <FormatGroup
-            title={t("format_animation")}
-            formats={ANIMATION_FORMATS}
-            value={state.format}
-            onChange={(format) => set({ format })}
-          />
+        // Four and one, so the five columns line up with the audio row below.
+        <div className="grid grid-cols-5 gap-2">
+          {(
+            [
+              ["format_video", VIDEO_FORMATS, "col-span-4"],
+              ["format_animation", ANIMATION_FORMATS, ""],
+            ] as const
+          ).map(([label, formats, span]) => (
+            <div key={label} className={cn("flex min-w-0 flex-col gap-2", span)}>
+              <SectionLabel>{t(label)}</SectionLabel>
+              <Segmented
+                label={t(label)}
+                value={state.format}
+                onChange={(format) => set({ format })}
+                options={formats.map((value) => ({ value, label: value.toUpperCase() }))}
+              />
+            </div>
+          ))}
         </div>
       )}
 
@@ -125,7 +133,14 @@ function ConvertControls({ path, info, state, setState }: MediaToolContext<Conve
         />
       )}
 
-      {preview && <WhatHappens preview={preview} kind={kind} />}
+      {preview && (
+        <WhatHappens
+          preview={preview}
+          kind={kind}
+          same={extensionOf(path ?? "") === state.format ? state.format.toUpperCase() : null}
+          language={language}
+        />
+      )}
     </div>
   );
 }
@@ -133,9 +148,14 @@ function ConvertControls({ path, info, state, setState }: MediaToolContext<Conve
 function WhatHappens({
   preview,
   kind,
+  same,
+  language,
 }: {
   preview: ConvertPreview;
   kind: Kind;
+  /** The format's name, when the file is already in it. */
+  same: string | null;
+  language: string;
 }) {
   const { t } = useTranslation();
   const instant = preview.video !== "encode" && preview.audio !== "encode";
@@ -152,21 +172,33 @@ function WhatHappens({
               : t("convert_will_both")
             : t("convert_will_audio_only");
 
+  // "Instant" is true of turning an MP4 into an MP4 and says nothing useful.
+  if (same && instant) {
+    return <p className="text-xs text-warning-text">{t("convert_same_format", { format: same })}</p>;
+  }
+
   return (
-    <p
-      className={
-        instant && kind !== "animation"
-          ? "flex items-center gap-1.5 text-xs font-medium text-success-text"
-          : "flex items-center gap-1.5 text-xs text-fg-muted"
-      }
-    >
-      {instant && kind !== "animation" ? (
-        <Zap size={13} className="shrink-0" />
-      ) : (
-        <ArrowRightLeft size={13} className="shrink-0" />
+    <div className="flex flex-col gap-1">
+      <p
+        className={
+          instant && kind !== "animation"
+            ? "flex items-center gap-1.5 text-xs font-medium text-success-text"
+            : "flex items-center gap-1.5 text-xs text-fg-muted"
+        }
+      >
+        {instant && kind !== "animation" ? (
+          <Zap size={13} className="shrink-0" />
+        ) : (
+          <ArrowRightLeft size={13} className="shrink-0" />
+        )}
+        {message}
+      </p>
+      {preview.droppedSubtitles > 0 && (
+        <p className="text-xs text-warning-text">
+          {t("convert_drops_subtitles", { subs: formatCount(preview.droppedSubtitles, language) })}
+        </p>
       )}
-      {message}
-    </p>
+    </div>
   );
 }
 
@@ -179,6 +211,7 @@ export const convertTool: MediaToolConfig<ConvertState> = {
     format: "mp4",
     range: null,
   },
+  perFile: { range: null },
   Controls: ConvertControls,
   isReady: ({ state }) =>
     kindOf(state.format) !== "animation" || state.range === null || state.range.end > state.range.start,

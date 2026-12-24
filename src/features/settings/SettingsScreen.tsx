@@ -162,7 +162,7 @@ export function SettingsScreen({
           aria-describedby=""
           className={cn(
             "fixed left-1/2 top-1/2 z-50 flex flex-col",
-            "min-h-(--form-dialog-min-height) max-h-(--form-dialog-max-height) w-[min(76rem,calc(100vw-2rem))]",
+            "h-(--settings-dialog-height) w-[min(76rem,calc(100vw-2rem))]",
             "-translate-x-1/2 -translate-y-1/2",
             "overflow-hidden rounded-xl border border-line bg-surface shadow-(--shadow-panel)",
             "data-[state=open]:animate-[scale-in_var(--duration-base)_var(--ease-out-quart)]",
@@ -217,12 +217,14 @@ export function SettingsScreen({
               })}
             </div>
 
+            {/* `scroll`, not `auto` with a stable gutter: WebKitGTK does not hold
+                the gutter, so sections that scroll came out narrower. */}
             <div
               key={active}
               role="tabpanel"
               id={`settings-panel-${active}`}
               aria-labelledby={`settings-tab-${active}`}
-              className="flex min-h-0 min-w-0 flex-auto flex-col gap-5 overflow-y-auto overscroll-y-contain p-5 [scrollbar-gutter:stable] *:shrink-0 lg:px-8"
+              className="flex min-h-0 min-w-0 flex-auto flex-col gap-5 overflow-y-scroll overscroll-y-contain p-5 *:shrink-0 lg:px-8"
             >
               <div className="flex flex-col gap-1 border-b border-line pb-3">
                 <h2 className="text-base font-semibold text-fg">{t(definition.labelKey)}</h2>

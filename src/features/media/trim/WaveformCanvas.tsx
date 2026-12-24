@@ -118,15 +118,24 @@ export function WaveformCanvas({
     const gain = Math.min(8, 0.92 / Math.max(dbToAmplitude(analysis.peakDb), 0.001));
     const columns = analysis.peaks.length / 2;
     const secondsPerColumn = duration / Math.max(columns, 1);
-    const windowsPerPx = span / width / analysis.windowSecs;
     const columnsPerPx = span / width / secondsPerColumn;
 
-    // Inside the selection (range mode) or the kept parts (silences mode).
+    // Inside the selection (range mode) or the kept parts (silences mode). Both
+    // lists are in order and so are the pixels, so each is walked once per
+    // drawing instead of searched once per pixel: an hour of speech has several
+    // hundred of each, and this runs on every move of a handle.
+    let nextKept = 0;
     const kept = (seconds: number) => {
       if (mode === "range") return seconds >= start && seconds <= end;
-      return keep ? keep.some(([a, b]) => seconds >= a && seconds <= b) : true;
+      if (!keep) return true;
+      while (nextKept < keep.length && keep[nextKept][1] < seconds) nextKept++;
+      return nextKept < keep.length && seconds >= keep[nextKept][0];
     };
-    const silent = (seconds: number) => silences.some((s) => seconds >= s.startSecs && seconds < s.endSecs);
+    let nextSilence = 0;
+    const silent = (seconds: number) => {
+      while (nextSilence < silences.length && silences[nextSilence].endSecs <= seconds) nextSilence++;
+      return nextSilence < silences.length && seconds >= silences[nextSilence].startSecs;
+    };
 
     const gradient = ctx.createLinearGradient(0, 0, 0, WAVE_HEIGHT);
     gradient.addColorStop(0, audioHue);
@@ -181,7 +190,6 @@ export function WaveformCanvas({
         high = Math.min(1, dbToAmplitude(db) * 1.41);
         low = -high;
       }
-      void windowsPerPx;
       const top = mid - high * gain * mid;
       const bottom = mid - low * gain * mid;
       const tMid = (t0 + t1) / 2;

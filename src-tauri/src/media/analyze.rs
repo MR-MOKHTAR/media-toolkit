@@ -466,6 +466,7 @@ pub async fn make_preview(app: AppHandle, path: String) -> AppResult<String> {
         .join("previews");
     std::fs::create_dir_all(&dir).map_err(|e| AppError::io(&dir, e))?;
     let out = dir.join(format!("preview-{:016x}.mp3", hasher.finish()));
+    prune_previews(&dir, &out);
 
     if !out.is_file() {
         // Written beside the target and renamed, so a half-written file is
@@ -489,9 +490,55 @@ pub async fn make_preview(app: AppHandle, path: String) -> AppResult<String> {
     Ok(out.to_string_lossy().into_owned())
 }
 
+/// How long a transcoded preview is kept for.
+const PREVIEW_LIFETIME: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Deletes previews nobody has needed for a week.
+///
+/// They are about 30 MB an hour and are named after the file they came from, so
+/// every recording opened for trimming added one and nothing ever took it away.
+fn prune_previews(dir: &Path, keep: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let expired = std::fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > PREVIEW_LIFETIME);
+        let ours = path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("preview-"));
+        if expired && ours && path != keep {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_old_previews_are_pruned() {
+        let dir = std::env::temp_dir().join(format!("mt-previews-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, old: bool| {
+            let path = dir.join(name);
+            let handle = std::fs::File::create(&path).unwrap();
+            if old {
+                handle.set_modified(SystemTime::now() - PREVIEW_LIFETIME * 2).unwrap();
+            }
+            path
+        };
+        let current = file("preview-1.mp3", true);
+        let stale = file("preview-2.mp3", true);
+        let fresh = file("preview-3.mp3", false);
+        let other = file("notes.txt", true);
+        prune_previews(&dir, &current);
+        assert!(current.exists() && fresh.exists() && other.exists());
+        assert!(!stale.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     const W: f64 = 0.1;
 

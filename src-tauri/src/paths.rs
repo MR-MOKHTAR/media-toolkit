@@ -24,9 +24,14 @@ const RESERVED: &[&str] = &[
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
-/// Longest stem we keep. Most filesystems cap a component at 255 bytes, and a
-/// video title can be far longer than that.
+/// Longest stem we keep, in characters. A video title can be far longer.
 const MAX_STEM: usize = 120;
+
+/// Longest stem we keep, in bytes. Linux caps a name at 255 *bytes*, and a
+/// Persian or Arabic letter takes two, so 120 of them already used 240 -- and
+/// the partial files a download writes add some 25 more, plus a counter. Such a
+/// title failed with "File name too long" before a single byte arrived.
+const MAX_STEM_BYTES: usize = 200;
 
 /// Makes `raw` safe to use as a file name stem, without an extension.
 pub fn sanitize_stem(raw: &str) -> String {
@@ -45,9 +50,17 @@ pub fn sanitize_stem(raw: &str) -> String {
     // resolves to something other than what was asked for.
     cleaned = cleaned.trim().trim_end_matches(['.', ' ']).to_string();
 
-    if cleaned.chars().count() > MAX_STEM {
-        cleaned = cleaned.chars().take(MAX_STEM).collect::<String>();
-        cleaned = cleaned.trim_end().to_string();
+    if cleaned.chars().count() > MAX_STEM || cleaned.len() > MAX_STEM_BYTES {
+        let mut bytes = 0;
+        cleaned = cleaned
+            .chars()
+            .take(MAX_STEM)
+            .take_while(|c| {
+                bytes += c.len_utf8();
+                bytes <= MAX_STEM_BYTES
+            })
+            .collect();
+        cleaned = cleaned.trim_end_matches(['.', ' ']).to_string();
     }
 
     let stem_upper = cleaned.to_ascii_uppercase();
@@ -339,6 +352,14 @@ mod tests {
         let long = "ویدیوی".repeat(50);
         let out = sanitize_stem(&long);
         assert!(out.chars().count() <= MAX_STEM);
+
+        // The limit that matters on disk is in bytes, and these letters take
+        // two (Persian) or four (𝐀) each.
+        for letter in ["ی", "𝐀"] {
+            let out = sanitize_stem(&letter.repeat(400));
+            assert!(out.len() <= MAX_STEM_BYTES, "{} bytes", out.len());
+            assert!(out.len() > MAX_STEM_BYTES - 4);
+        }
     }
 
     #[test]
