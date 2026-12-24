@@ -239,15 +239,20 @@ export function formatEta(seconds: number | undefined, language: string): string
       unitDisplay: "short",
       maximumFractionDigits: 0,
     }).format(value);
-  if (seconds < 60) return unit(seconds, "second");
-  if (seconds < 3600) return unit(Math.round(seconds / 60), "minute");
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.round((seconds % 3600) / 60);
+  if (Math.round(seconds) < 60) return unit(seconds, "second");
+  // Rounded to minutes before it is split into hours. Rounding the remainder
+  // instead wrote 7,190 seconds as "1 hr 60 min".
+  const total = Math.round(seconds / 60);
+  if (total < 60) return unit(total, "minute");
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
   return minutes > 0 ? `${unit(hours, "hour")} ${unit(minutes, "minute")}` : unit(hours, "hour");
 }
 
 export function formatRelativeTime(timestamp: number, language: string): string {
-  const seconds = Math.round((timestamp - Date.now()) / 1000);
+  // Never the future: a clock set back would otherwise date a finished job
+  // "in 5 minutes".
+  const seconds = Math.min(0, Math.round((timestamp - Date.now()) / 1000));
   const units: [Intl.RelativeTimeFormatUnit, number][] = [
     ["second", 60],
     ["minute", 60],

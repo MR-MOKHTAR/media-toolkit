@@ -62,7 +62,8 @@ function ExtractAudioControls({
     setAsked(false);
     setState((current) => ({ ...current, copyExt: undefined }));
 
-    void invoke<string | null>("audio_copy_format", { path })
+    // Asked again for each track: a film's are often not in the same codec.
+    void invoke<string | null>("audio_copy_format", { path, streamIndex: state.track })
       .then((ext) => {
         if (cancelled) return;
         setAsked(true);
@@ -80,7 +81,7 @@ function ExtractAudioControls({
     return () => {
       cancelled = true;
     };
-  }, [path, info, setState]);
+  }, [path, info, state.track, setState]);
 
   if (!info) return null;
 
@@ -156,6 +157,7 @@ export const extractAudioTool: MediaToolConfig<ExtractAudioState> = {
   command: "start_extract_audio",
   requires: "audio",
   initialState: { format: ORIGINAL, track: 0, bitrate: 0 },
+  perFile: { track: 0, copyExt: undefined },
   Controls: ExtractAudioControls,
   toRequest: ({ path, state, info }) => {
     const stem = defaultOutputName(path);

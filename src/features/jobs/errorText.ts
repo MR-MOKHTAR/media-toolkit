@@ -12,6 +12,10 @@ import type { AppError } from "./types";
  * rest still show yt-dlp's own words, which are the only accurate ones.
  */
 const TOOL_ERRORS: [RegExp, string][] = [
+  // ffmpeg's, ahead of yt-dlp's: "moov atom not found" is a damaged file, not
+  // the missing page that "not found" means further down.
+  [/invalid data found when processing input|moov atom not found/i, "error_unreadable_media"],
+  [/permission denied|access is denied/i, "error_permission"],
   // YouTube's bot check, and the login walls: the cookies setting is the fix.
   [/sign in to confirm|not a bot|login required|members-only|age-restricted|confirm your age/i, "error_needs_cookies"],
   [/private video/i, "error_private"],
@@ -63,7 +67,9 @@ export function describeAppError(error: AppError, t: TFunction): string {
     }
 
     case "io":
-      return /no space left/i.test(error.message) ? t("error_disk_full") : error.message;
+      if (/no space left/i.test(error.message)) return t("error_disk_full");
+      if (/permission denied|access is denied/i.test(error.message)) return t("error_permission");
+      return error.message;
 
     case "spawn":
       return error.message;

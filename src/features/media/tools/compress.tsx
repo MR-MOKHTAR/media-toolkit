@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
@@ -135,21 +135,6 @@ function CompressControls({
 }: MediaToolContext<CompressState>) {
   const { t } = useTranslation();
   const set = (patch: Partial<CompressState>) => setState((current) => ({ ...current, ...patch }));
-  const prevPath = useRef(path);
-
-  useEffect(() => {
-    if (prevPath.current !== path) {
-      prevPath.current = path;
-      set({
-        audio: AUTO_AUDIO,
-        audioMp4: false,
-        videoAudioKbps: null,
-        audioLevel: "recommended",
-        target: null,
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
 
   const audioOnly = isAudioOnly(info);
   const sized = state.target !== null;
@@ -654,6 +639,13 @@ export const compressTool: MediaToolConfig<CompressState> = {
     videoLevel: "balanced",
     audioLevel: "recommended",
     advancedOpen: false,
+  },
+  perFile: {
+    audio: AUTO_AUDIO,
+    audioMp4: false,
+    videoAudioKbps: null,
+    audioLevel: "recommended",
+    target: null,
   },
   Controls: CompressControls,
   isReady: ({ info, state }) => {

@@ -45,6 +45,10 @@ export interface MediaToolConfig<S> {
   command: string;
   requires: Requirement;
   initialState: S;
+  /** The parts of the state that describe the file rather than a preference: a
+   *  range, a track number. Put back whenever another file is chosen, so the
+   *  last one's cut is not applied to this one. */
+  perFile?: Partial<S>;
   Controls: ComponentType<MediaToolContext<S>>;
   /** When true, Controls renders `folderRow` inside its own `More options`. */
   handlesFolderRow?: boolean;
@@ -82,6 +86,16 @@ export function MediaToolForm({
 
   useEffect(() => job.followInput(file.path), [file.path]);
 
+  // The controls and the request describe the file that has been read, which
+  // for a moment after picking another is still the last one. Path and details
+  // change over together, and Run waits for it.
+  const source = file.info ? file.info.path : file.path;
+  const [stateFor, setStateFor] = useState(source);
+  if (source !== stateFor) {
+    setStateFor(source);
+    setState((current: object) => ({ ...current, ...config.perFile }));
+  }
+
   const folderRow = (
     <OutputFolderRow
       folder={job.outputDir}
@@ -90,7 +104,7 @@ export function MediaToolForm({
   );
 
   const context: MediaToolContext<unknown> = {
-    path: file.path,
+    path: source,
     info: file.info,
     state,
     setState,
@@ -104,6 +118,7 @@ export function MediaToolForm({
 
   const ready = Boolean(
     file.path &&
+      !file.loading &&
       meetsRequirement &&
       job.outputDir &&
       !job.busy &&
@@ -134,7 +149,7 @@ export function MediaToolForm({
     >
       <FileDropZone
         path={file.path}
-        info={file.info}
+        info={file.loading ? null : file.info}
         loading={file.loading}
         isDragging={isDragging}
         onBrowse={() => void file.browse()}
@@ -148,7 +163,7 @@ export function MediaToolForm({
         </p>
       )}
 
-      {meetsRequirement && <config.Controls {...context} />}
+      {meetsRequirement && <config.Controls key={source} {...context} />}
 
       {meetsRequirement && !config.handlesFolderRow && (
         <Disclosure

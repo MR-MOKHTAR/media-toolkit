@@ -58,9 +58,6 @@ interface JobCardProps {
   /** Changes every half minute, so "2 minutes ago" does not stay "just now"
    *  on a list nothing else is updating. Read only to re-render. */
   now?: number;
-  /** Drawn as the app's message in a chat thread: the bubble's corner
-   *  points at the avatar beside it. */
-  bubble?: boolean;
   onCancel: (id: string) => void;
   onRemove: (id: string) => void;
   onReveal: (path: string) => void;
@@ -216,7 +213,6 @@ function JobCardComponent({
   cancelling,
   retrying,
   showTool,
-  bubble,
   onCancel,
   onRemove,
   onReveal,
@@ -231,14 +227,13 @@ function JobCardComponent({
   // the name of the thing that was asked for; the rest is drawn as the shape
   // it is about to take. `pending` never changes on a job: the real one arrives
   // under a new id, which is a different row as far as React is concerned.
-  if (job.pending) return <PendingCard job={job} bubble={bubble} />;
+  if (job.pending) return <PendingCard job={job} />;
 
   const active = job.state === "running" || job.state === "queued";
   const kind = fileKindOfJob(job);
   const Icon = iconOf(kind);
   const detail = detailOfJob(job, kind, t);
   const format = formatOfJob(job, detail);
-  const isLink = /^https?:\/\//i.test(job.title);
   const revealable = job.state === "completed" && job.outputPath;
   const toolOptions =
     revealable && onOpenInTool
@@ -260,6 +255,15 @@ function JobCardComponent({
   const retryable = Boolean(
     job.request && (job.state === "failed" || job.state === "cancelled"),
   );
+  // A media job keeps no request -- its input may be gone by now -- so trying
+  // again means the tool, opened on the same file.
+  const reopenIn: ToolName | null =
+    job.kind !== "download" &&
+    job.source &&
+    onOpenInTool &&
+    (job.state === "failed" || job.state === "cancelled")
+      ? job.kind
+      : null;
   const hasStoppedProgress =
     retryable &&
     ((job.bytes !== undefined && job.bytes > 0) ||
@@ -313,11 +317,7 @@ function JobCardComponent({
       padding="sm"
       surface="glass"
       interactive={Boolean(revealable)}
-      className={cn(
-        "relative flex items-start gap-3",
-        bubble && "rounded-2xl rounded-es-md",
-        bubble && job.state === "failed" && "border-danger/40",
-      )}
+      className="relative flex items-start gap-3"
     >
       {revealable && (
         <button
@@ -352,15 +352,7 @@ function JobCardComponent({
         )}
         title={revealable ? undefined : job.title}
       >
-        {/* A link is pinned ltr and reads from its own start. A file name is
-            not: it is a title in whatever language it was named in, so it keeps
-            the card's direction and truncates at its own end. */}
-        <p
-          className="truncate text-base text-fg"
-          dir={isLink ? "ltr" : undefined}
-        >
-          {displayTitleOf(job.title)}
-        </p>
+        <JobTitle title={job.title} className="text-fg" />
 
         {/* One line. Never two.
             A finished card is a title and this, and that is the whole row --
@@ -370,25 +362,26 @@ function JobCardComponent({
             multiplied by the length of the history.
 
             `overflow-hidden` and no `flex-wrap` are what hold the promise:
-            when there is genuinely more metadata than width -- a long
-            translated detail on a narrow panel -- the tail is clipped rather
-            than sent to a second row. Status and time are `shrink-0` and
-            survive that: what a row is and when it happened are what the eye
-            is scanning for, and the format is the one that can afford to go. */}
+            when there is genuinely more metadata than width, whole items drop
+            off the end. The middle group wraps inside a box one line tall, so
+            what does not fit goes to a line nobody sees; clipping it in place
+            left "..p" where "1080p" had been. Status and time are `shrink-0`
+            and always survive: what a row is and when it happened are what the
+            eye is scanning for. */}
         <div className="flex items-center gap-x-2 overflow-hidden text-xs text-fg-muted">
           <StatusNote job={job} cancelling={cancelling} />
 
           {meta.length > 0 && (
-            <span className="flex min-w-0 flex-1 items-center gap-x-1.5 overflow-hidden">
+            <span className="flex h-4 min-w-0 flex-1 flex-wrap gap-x-1.5 overflow-hidden">
               {meta.map((node, index) => (
-                <Fragment key={index}>
+                <span key={index} className="flex h-4 max-w-full min-w-0 items-center gap-x-1.5">
                   {index > 0 && (
                     <span aria-hidden className="opacity-50">
                       ·
                     </span>
                   )}
                   {node}
-                </Fragment>
+                </span>
               ))}
             </span>
           )}
@@ -455,6 +448,15 @@ function JobCardComponent({
             {retrying ? <Loader2 size={16} className="animate-spin" /> : <RotateCcw size={16} />}
           </IconButton>
         )}
+        {reopenIn && (
+          <IconButton
+            variant="accent"
+            label={t("retry_in_tool")}
+            onClick={() => onOpenInTool?.(job.source, reopenIn)}
+          >
+            <RotateCcw size={16} />
+          </IconButton>
+        )}
         {revealable && (
           <IconButton
             variant="accentGhost"
@@ -501,6 +503,27 @@ function JobCardComponent({
         )}
       </div>
     </Card>
+  );
+}
+
+/**
+ * A job's name, on one line.
+ *
+ * It reads and is cut in its own direction while sitting on the card's side: an
+ * English title in a Persian list used to lose its *beginning* to the ellipsis,
+ * which is the half that says what it is. The row places it, its own `dir` lays
+ * it out. A link is pinned ltr whatever it contains.
+ */
+function JobTitle({ title, className }: { title: string; className: string }) {
+  return (
+    <div className="flex">
+      <p
+        dir={/^https?:\/\//i.test(title) ? "ltr" : "auto"}
+        className={cn("min-w-0 truncate text-base", className)}
+      >
+        {displayTitleOf(title)}
+      </p>
+    </div>
   );
 }
 
@@ -553,25 +576,22 @@ function ErrorLine({ message }: { message: string }) {
  * It is replaced in place, not added above, so the moment the id arrives the
  * row simply fills in -- see the `started` case in `jobsReducer`.
  */
-function PendingCard({ job, bubble }: { job: Job; bubble?: boolean }) {
+function PendingCard({ job }: { job: Job }) {
   const { t } = useTranslation();
-  const isLink = /^https?:\/\//i.test(job.title);
 
   return (
     <Card
       padding="sm"
       surface="glass"
       title={job.title}
-      className={cn("flex items-start gap-3", bubble && "rounded-2xl rounded-es-md")}
+      className="flex items-start gap-3"
     >
       {/* The type icon's square. Which type it is depends on what the link
           turns out to be, which is the question being answered right now. */}
       <span className="size-9 shrink-0 animate-pulse rounded-md bg-line" />
 
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <p className="truncate text-base text-fg-soft" dir={isLink ? "ltr" : undefined}>
-          {displayTitleOf(job.title)}
-        </p>
+        <JobTitle title={job.title} className="text-fg-soft" />
 
         <div className="flex items-center gap-x-2 overflow-hidden text-xs text-fg-muted">
           <span className="flex shrink-0 items-center gap-1 font-medium">

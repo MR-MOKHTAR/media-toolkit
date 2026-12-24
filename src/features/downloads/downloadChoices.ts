@@ -61,6 +61,43 @@ export function clockOf(seconds: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
+/**
+ * The stretch of the video the two clock fields name, or null while they do not
+ * name one: unreadable, back to front, or past the end of the video.
+ */
+export function sectionOf(
+  section: { start: string; end: string },
+  durationSecs: number | null,
+): { startSecs: number; endSecs: number } | null {
+  const startSecs = secondsOf(section.start);
+  const endSecs = secondsOf(section.end);
+  if (startSecs === null || endSecs === null || endSecs <= startSecs) return null;
+  // A second over is the rounding of the length itself.
+  if (durationSecs && endSecs > durationSecs + 1) return null;
+  return { startSecs, endSecs };
+}
+
+/** The language a caption code is in: `en` for `en-US` and `en-orig`. */
+const baseLang = (code: string) => code.split("-")[0].toLowerCase();
+
+/**
+ * Caption languages, the likely ones first.
+ *
+ * The list arrives in alphabetical order and a popular video has dozens, so the
+ * first few were Arabic, Bulgarian and Czech for everybody. What was picked last
+ * time comes first, then the interface's language and the app's other two.
+ */
+export function rankLanguages(available: string[], chosen: string[], interfaceLang: string): string[] {
+  const favourites = [baseLang(interfaceLang), "fa", "en", "ar"];
+  const rank = (code: string) => {
+    if (chosen.includes(code)) return -1;
+    const index = favourites.indexOf(baseLang(code));
+    return index < 0 ? favourites.length : index;
+  };
+  // `sort` is stable, so equals keep the order they came in.
+  return [...available].sort((a, b) => rank(a) - rank(b));
+}
+
 export function secondsOf(text: string): number | null {
   const parts = text.trim().replace(/[٫,]/g, ".").split(":");
   if (parts.length === 0 || parts.length > 3 || parts.some((p) => p === "")) return null;

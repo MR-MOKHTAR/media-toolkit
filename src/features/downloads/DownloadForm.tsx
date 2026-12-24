@@ -38,10 +38,12 @@ import {
   OutputFolderRow,
   RunButton,
 } from "../media/components/ToolFormParts";
-import type { PlaylistListing, UrlInfo } from "../jobs/types";
+import { describeAppError } from "../jobs/errorText";
+import type { AppError, PlaylistListing, UrlInfo } from "../jobs/types";
+import { useJobs } from "../jobs/useJobs";
 import { useDownloadForm, type PlaylistChoice } from "./useDownloadForm";
 import type { useDownloadSettings } from "./useDownloadSettings";
-import { secondsOf } from "./downloadChoices";
+import { sectionOf } from "./downloadChoices";
 import { AudioFormatPicker, MoreOptions, VideoQualityPicker } from "./components/MediaChoices";
 import { PlaylistPicker } from "./components/PlaylistPicker";
 
@@ -58,13 +60,18 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
   const [url, setUrl] = useState(initialUrl ?? "");
   const { settings, update } = downloadSettings;
   const [typeOverride, setTypeOverride] = useState<"video" | "audio" | null>(null);
-  const [probe, setProbe] = useState<{ url: string; info: UrlInfo | null } | null>(null);
+  const [probe, setProbe] = useState<
+    { url: string; info: UrlInfo | null; error?: AppError } | null
+  >(null);
   const [probing, setProbing] = useState(false);
   const [filledFromClipboard, setFilledFromClipboard] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const urlRef = useRef(url);
   urlRef.current = url;
+  const { jobs } = useJobs();
+  const jobsRef = useRef(jobs);
+  jobsRef.current = jobs;
 
   const link = normalizeUrl(url);
   const validLink = looksLikeUrl(link);
@@ -141,6 +148,14 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
       const all = text ? allUrlsIn(text) : [];
       const found = all.length > 1 ? all.join("\n") : text && firstUrlIn(text);
       if (cancelled || !found || urlRef.current) return;
+      // The link of a download already on the list is still on the clipboard
+      // when the next one is started. Filling it in again only has to be cleared.
+      const listed = new Set(
+        jobsRef.current
+          .filter((job) => job.kind === "download" && job.state !== "failed" && job.state !== "cancelled")
+          .map((job) => normalizeUrl(job.source)),
+      );
+      if (found.split("\n").every((one) => listed.has(normalizeUrl(one)))) return;
       setUrl(found);
       setFilledFromClipboard(true);
     });
@@ -162,7 +177,7 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
       void ipc
         .probeUrl(link, settings.cookiesFrom || undefined)
         .then((result) => !cancelled && setProbe({ url: link, info: result }))
-        .catch(() => !cancelled && setProbe({ url: link, info: null }))
+        .catch((raw) => !cancelled && setProbe({ url: link, info: null, error: ipc.toAppError(raw) }))
         .finally(() => !cancelled && setProbing(false));
     }, 500);
 
@@ -175,11 +190,7 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
 
   const sectionRange = (() => {
     if (!section || mediaType !== "video") return null;
-    const startSecs = secondsOf(section.start);
-    const endSecs = secondsOf(section.end);
-    return startSecs !== null && endSecs !== null && endSecs > startSecs
-      ? { startSecs, endSecs }
-      : undefined;
+    return sectionOf(section, info?.durationSecs ?? null) ?? undefined;
   })();
   const sectionValid = sectionRange !== undefined;
 
@@ -350,7 +361,7 @@ export function DownloadForm({ downloadSettings, initialUrl, isOnline, notify, o
             {info || probing ? (
               <LinkPreview info={info} kind={fileKind} probing={probing} />
             ) : (
-              <UnknownLinkPreview link={link} />
+              <UnknownLinkPreview link={link} error={linkProbe?.error} />
             )}
           </div>
         ) : (
@@ -647,7 +658,7 @@ function BatchList({
   );
 }
 
-function UnknownLinkPreview({ link }: { link: string }) {
+function UnknownLinkPreview({ link, error }: { link: string; error?: AppError }) {
   const { t } = useTranslation();
 
   return (
@@ -659,9 +670,17 @@ function UnknownLinkPreview({ link }: { link: string }) {
         <p className="truncate text-sm text-fg" dir="ltr" title={link}>
           {link}
         </p>
-        <p className="truncate text-xs text-fg-muted">
-          {t("file_kind_unknown")} · {t("file_kind_unknown_hint")}
-        </p>
+        {/* Why, when the site said why: "sign in" and "private video" have an
+            answer, and "unknown" on its own sends nobody to look for it. */}
+        {error ? (
+          <p className="line-clamp-3 text-xs text-warning-text [overflow-wrap:anywhere]" dir="auto">
+            {describeAppError(error, t)}
+          </p>
+        ) : (
+          <p className="text-xs text-fg-muted">
+            {t("file_kind_unknown")} · {t("file_kind_unknown_hint")}
+          </p>
+        )}
       </div>
     </Card>
   );
