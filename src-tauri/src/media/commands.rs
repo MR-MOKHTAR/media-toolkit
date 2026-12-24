@@ -72,13 +72,17 @@ pub async fn can_copy_streams(app: AppHandle, path: String, format: String) -> A
     Ok(ops::can_stream_copy(&info, &format.to_ascii_lowercase()))
 }
 
-/// The container this file's audio can be lifted into untouched, or `None` when
+/// The container an audio track can be lifted into untouched, or `None` when
 /// extracting it means re-encoding. Lets the extract-audio screen offer the
 /// instant, lossless option only for the files that actually have one.
 #[tauri::command]
-pub async fn audio_copy_format(app: AppHandle, path: String) -> AppResult<Option<String>> {
+pub async fn audio_copy_format(
+    app: AppHandle,
+    path: String,
+    stream_index: Option<usize>,
+) -> AppResult<Option<String>> {
     let info = crate::media::probe(&app, &PathBuf::from(path)).await?;
-    Ok(ops::copy_audio_ext(&info).map(str::to_string))
+    Ok(ops::copy_track_ext(&info, stream_index.unwrap_or(0)).map(str::to_string))
 }
 
 /// Shared shape: probe, plan, register, spawn. Written once because every tool

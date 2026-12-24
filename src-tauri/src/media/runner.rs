@@ -43,6 +43,9 @@ pub struct Plan {
     pub output: PathBuf,
     /// Removed on completion and on failure. Palette PNGs and two-pass logs.
     pub temp_files: Vec<PathBuf>,
+    /// Filters too long for a command line: written before the first pass,
+    /// which names the file, and removed along with `temp_files`.
+    pub scripts: Vec<(PathBuf, String)>,
     /// Keeps `output` reserved for this job until the plan is dropped, which
     /// is when the job ends -- see `paths::OutputClaim`. Held, never read:
     /// dropping it is the whole of what it does.
@@ -74,12 +77,18 @@ pub async fn run(
             jobs.set_partial_output(&id, plan.output.clone()).await;
 
             let total_passes = plan.passes.len() as f64;
-            run_passes(&app, jobs, &id, kind, &cancel, &plan, &mut emitters, total_passes).await
+            match write_scripts(&plan) {
+                Ok(()) => {
+                    run_passes(&app, jobs, &id, kind, &cancel, &plan, &mut emitters, total_passes)
+                        .await
+                }
+                Err(error) => Err(error),
+            }
         }
         Err(error) => Err(error),
     };
 
-    for temp in &plan.temp_files {
+    for temp in plan.temp_files.iter().chain(plan.scripts.iter().map(|(file, _)| file)) {
         let _ = std::fs::remove_file(temp);
     }
 
@@ -117,6 +126,13 @@ pub async fn run(
             Err(error)
         }
     }
+}
+
+fn write_scripts(plan: &Plan) -> AppResult<()> {
+    for (file, filter) in &plan.scripts {
+        std::fs::write(file, filter).map_err(|error| AppError::io(file, error))?;
+    }
+    Ok(())
 }
 
 /// The ambient context is passed the same way every runner in the crate takes

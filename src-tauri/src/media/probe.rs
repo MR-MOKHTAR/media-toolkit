@@ -62,10 +62,18 @@ impl MediaInfo {
 #[serde(rename_all = "camelCase")]
 pub struct VideoStream {
     pub codec: String,
+    /// As shown on screen, after any rotation the file asks for.
     pub width: u32,
     pub height: u32,
     pub fps: f64,
     pub bit_rate: Option<u64>,
+}
+
+impl VideoStream {
+    /// What "720p" counts: the smaller dimension, whichever way up the picture is.
+    pub fn short_side(&self) -> u32 {
+        self.width.min(self.height)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -131,6 +139,15 @@ struct Stream {
     duration: Option<String>,
     #[serde(default)]
     tags: HashMap<String, String>,
+    #[serde(default)]
+    side_data_list: Vec<SideData>,
+}
+
+/// Only the one entry this app cares about: phones record sideways and note the
+/// turn here.
+#[derive(Deserialize)]
+struct SideData {
+    rotation: Option<f64>,
 }
 
 // ------------------------------------------------------------------- cache
@@ -168,6 +185,7 @@ async fn probe_uncached(app: &AppHandle, path: &Path) -> AppResult<MediaInfo> {
         .map_err(|error| AppError::invalid("file", format!("unreadable media: {error}")))?;
 
     let video = probe.streams.iter().find(|stream| is_video(stream));
+    let (width, height) = video.map(display_size).unwrap_or_default();
 
     let mut audio_streams: Vec<AudioStream> = probe
         .streams
@@ -239,8 +257,8 @@ async fn probe_uncached(app: &AppHandle, path: &Path) -> AppResult<MediaInfo> {
         bit_rate: format_bit_rate,
         video: video.map(|s| VideoStream {
             codec: s.codec_name.clone().unwrap_or_default(),
-            width: s.width.unwrap_or(0),
-            height: s.height.unwrap_or(0),
+            width,
+            height,
             fps: frame_rate(s),
             bit_rate: s.bit_rate.as_deref().and_then(|v| v.parse().ok()),
         }),
@@ -273,6 +291,25 @@ fn is_video(stream: &Stream) -> bool {
         && stream.disposition.get("attached_pic") != Some(&1)
         && stream.width.unwrap_or(0) > 0
         && frame_rate(stream) > 0.0
+}
+
+/// The picture's size the way it is shown.
+///
+/// A phone held upright stores a 1920x1080 frame and a note to turn it. ffmpeg
+/// turns the picture before any filter sees it, so every size worked out from
+/// the stored numbers would be for the wrong shape.
+fn display_size(stream: &Stream) -> (u32, u32) {
+    let (width, height) = (stream.width.unwrap_or(0), stream.height.unwrap_or(0));
+    let turns = stream
+        .side_data_list
+        .iter()
+        .find_map(|side| side.rotation)
+        .map_or(0, |degrees| (degrees / 90.0).round() as i64);
+    if turns % 2 == 0 {
+        (width, height)
+    } else {
+        (height, width)
+    }
 }
 
 fn frame_rate(stream: &Stream) -> f64 {
@@ -351,6 +388,22 @@ mod tests {
         assert!(!is_video(&stream));
         stream.disposition.clear();
         assert!(is_video(&stream));
+    }
+
+    #[test]
+    fn a_turned_phone_video_reports_the_shape_it_is_shown_in() {
+        let size = |rotation: serde_json::Value| {
+            let stream: Stream = serde_json::from_value(serde_json::json!({
+                "codec_type": "video", "width": 1920, "height": 1080,
+                "side_data_list": [{"side_data_type": "Other"}, rotation]
+            }))
+            .unwrap();
+            display_size(&stream)
+        };
+        assert_eq!(size(serde_json::json!({"rotation": 90})), (1080, 1920));
+        assert_eq!(size(serde_json::json!({"rotation": -90})), (1080, 1920));
+        assert_eq!(size(serde_json::json!({"rotation": 180})), (1920, 1080));
+        assert_eq!(size(serde_json::json!({})), (1920, 1080));
     }
 
     #[test]

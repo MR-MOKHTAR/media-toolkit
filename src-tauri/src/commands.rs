@@ -6,7 +6,6 @@
 //! what made a second concurrent download impossible to express.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 
 use tauri::{AppHandle, Manager, State};
@@ -180,7 +179,7 @@ pub async fn open_path(path: String) -> AppResult<()> {
     if !target.exists() {
         return Err(AppError::invalid("path", "does not exist"));
     }
-    run_detached(opener_command(&target))
+    open_with_system(&target)
 }
 
 /// Opens the containing folder with the file selected.
@@ -211,7 +210,7 @@ pub async fn reveal_in_folder(path: String) -> AppResult<()> {
             .parent()
             .filter(|parent| parent.is_dir())
             .ok_or_else(|| AppError::invalid("path", "neither the file nor its folder exists"))?;
-        return run_detached(opener_command(parent));
+        return open_with_system(parent);
     }
 
     // The plugin's proxy is blocking, and waiting for a cold file manager to
@@ -225,25 +224,14 @@ pub async fn reveal_in_folder(path: String) -> AppResult<()> {
     .map_err(|error| AppError::spawn("file manager", error))?
 }
 
-fn opener_command(path: &Path) -> Command {
-    let mut cmd = if cfg!(target_os = "macos") {
-        Command::new("open")
-    } else if cfg!(target_os = "windows") {
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/C", "start", ""]);
-        cmd
-    } else {
-        Command::new("xdg-open")
-    };
-    cmd.arg(path);
-    binaries::hide_console(&mut cmd);
-    cmd
-}
-
-/// Launches and forgets. Waiting on a file manager would block until the user
-/// closes it.
-fn run_detached(mut cmd: Command) -> AppResult<()> {
-    cmd.spawn()
-        .map(|_| ())
+/// Hands a file or folder to whatever the system opens it with, and forgets it.
+///
+/// Through the plugin rather than a command line of our own. On Windows that was
+/// `cmd /C start "" <path>`, and `cmd` reads a bare `&` in the path as the end of
+/// one command and the start of another: "Q&A.mp4" did not open, and since a
+/// file is named after a title some website supplied, what came after the `&`
+/// was not ours to run.
+fn open_with_system(path: &Path) -> AppResult<()> {
+    tauri_plugin_opener::open_path(path, None::<&str>)
         .map_err(|error| AppError::spawn("file manager", error))
 }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::probe::{AudioStream, MediaInfo};
+use super::probe::{AudioStream, MediaInfo, VideoStream};
 use super::runner::{arg, path_arg, Pass, Plan};
 use crate::error::{AppError, AppResult};
 use crate::paths;
@@ -319,7 +319,8 @@ pub struct CompressRequest {
     /// Advanced escape hatch. Switches to two-pass, which is the only way to
     /// land near a specific size. Covers "fit under 25 MB for Telegram".
     pub target_size_mb: Option<f64>,
-    /// Cap the height, for when the source is larger than it needs to be.
+    /// Cap the resolution, for when the source is larger than it needs to be.
+    /// The "720" of 720p: the picture's short side, not always its height.
     pub max_height: Option<u32>,
     /// Overrides the preset's audio.
     #[serde(default)]
@@ -419,11 +420,19 @@ fn output_for(
     Ok(paths::claim_output(&dir, &stem, ext))
 }
 
+/// "720p" names the short side of the picture, whichever way up it is. Capping
+/// the height instead turned a portrait 1080x1920 phone clip into 406x720 --
+/// a third of the pixels the same choice gives a landscape one.
+///
 /// Even dimensions: yuv420p subsamples chroma by two, so an odd width or
 /// height makes the encoder fail outright. `-2` rounds to the nearest even
 /// number while preserving aspect; `-1` does not and is the classic mistake.
-fn scale_to_height(height: u32) -> String {
-    format!("scale=-2:{height}:flags=lanczos")
+fn scale_to_short_side(video: &VideoStream, cap: u32) -> String {
+    if video.width < video.height {
+        format!("scale={cap}:-2:flags=lanczos")
+    } else {
+        format!("scale=-2:{cap}:flags=lanczos")
+    }
 }
 
 /// Every audio stream in the file, falling back to `audio` for a probe result
@@ -436,7 +445,7 @@ fn audio_list(info: &MediaInfo) -> Vec<&AudioStream> {
     }
 }
 
-/// `-vf` value combining an fps cap and a height cap in one filter chain, or
+/// `-vf` value combining an fps cap and a resolution cap in one filter chain, or
 /// `None` when neither applies. Order matters for speed: dropping frames first
 /// means the scaler touches fewer of them.
 fn video_filter(info: &MediaInfo, max_height: Option<u32>, max_fps: Option<u32>) -> Option<String> {
@@ -444,9 +453,10 @@ fn video_filter(info: &MediaInfo, max_height: Option<u32>, max_fps: Option<u32>)
     if fps_cap_applies(info, max_fps) {
         parts.push(format!("fps={}", max_fps.unwrap_or(0)));
     }
-    let source_height = info.video.as_ref().map(|v| v.height).unwrap_or(0);
-    if let Some(cap) = max_height.filter(|cap| source_height > *cap) {
-        parts.push(scale_to_height(cap));
+    if let (Some(cap), Some(video)) = (max_height, info.video.as_ref()) {
+        if video.short_side() > cap {
+            parts.push(scale_to_short_side(video, cap));
+        }
     }
     (!parts.is_empty()).then(|| parts.join(","))
 }
@@ -481,6 +491,42 @@ fn audio_target_kbps(preset: CompressPreset, info: &MediaInfo) -> u32 {
         // land here and always shrink anyway.
         None => wanted,
     }
+}
+
+/// Share of the source's video bitrate a preset may spend, in percent.
+///
+/// CRF aims for a quality, not a size, and a source that is already squeezed --
+/// anything a messenger or a video site has had its hands on -- needs *more*
+/// bits than it has to be reproduced at that quality. Measured on a 1.2 MB clip
+/// at 700 kbps, the three presets came out at 1.5, 2.0 and 2.8 MB. A tool called
+/// "compress" must not do that, so the encoder also gets a ceiling. On a source
+/// with bitrate to spare CRF stays well under it and nothing changes.
+fn source_share(preset: CompressPreset) -> u64 {
+    match preset {
+        CompressPreset::Small => 55,
+        CompressPreset::Balanced => 75,
+        CompressPreset::High => 90,
+    }
+}
+
+/// Bitrate of the source's picture in kbps, when it can be told.
+///
+/// Matroska and WebM do not report one per stream, so what the audio tracks
+/// leave of the container's total stands in for it.
+fn source_video_kbps(info: &MediaInfo) -> Option<u64> {
+    let video = info.video.as_ref()?;
+    let bps = video.bit_rate.filter(|bps| *bps > 0).or_else(|| {
+        let audio: u64 = audio_list(info).iter().filter_map(|track| track.bit_rate).sum();
+        info.bit_rate?.checked_sub(audio)
+    })?;
+    Some(bps / 1000).filter(|kbps| *kbps > 0)
+}
+
+/// The most a preset may spend on the picture, in kbps. See `source_share`.
+fn video_ceiling_kbps(preset: CompressPreset, info: &MediaInfo) -> Option<u64> {
+    // Under this there is nothing left to save, only a picture to ruin.
+    const FLOOR_KBPS: u64 = 80;
+    source_video_kbps(info).map(|kbps| (kbps * source_share(preset) / 100).max(FLOOR_KBPS))
 }
 
 /// The audio options a *video* compression uses.
@@ -565,6 +611,18 @@ pub fn compress(request: &CompressRequest, info: &MediaInfo) -> AppResult<Plan> 
             ["-c:v", "libsvtav1", "-crf", &crf, "-preset", preset.av1_preset()].iter().map(arg),
         ),
     }
+    if let Some(ceiling) = video_ceiling_kbps(preset, info) {
+        // A buffer a few seconds deep lets a busy scene borrow from the quiet
+        // ones around it. It also starts full, which over a clip of ten seconds
+        // is a third more than the ceiling, so a short one gets a shallow one.
+        let depth = (info.duration_secs / 15.0).clamp(1.0, 4.0);
+        args.extend([
+            arg("-maxrate"),
+            format!("{ceiling}k"),
+            arg("-bufsize"),
+            format!("{}k", (ceiling as f64 * depth).round() as u64),
+        ]);
+    }
     args.extend(
         [
             "-pix_fmt", "yuv420p",
@@ -586,6 +644,7 @@ pub fn compress(request: &CompressRequest, info: &MediaInfo) -> AppResult<Plan> 
         passes: vec![Pass { args, duration_secs: Some(info.duration_secs), label: "compress" }],
         output,
         temp_files: Vec::new(),
+        scripts: Vec::new(),
         claim: Some(claim),
     })
 }
@@ -655,6 +714,7 @@ fn compress_audio(
         }],
         output,
         temp_files: Vec::new(),
+        scripts: Vec::new(),
         claim: Some(claim),
     })
 }
@@ -691,7 +751,13 @@ fn two_pass(
     // to differ once the source clamp existed, and the budget came out wrong.
     let with_audio = info.has_audio() && !request.drop_audio;
     let audio_kbps = if with_audio { plan_kbps(audio_plan, info.audio.as_ref()) } else { 0 };
-    let video_kbps = target_video_kbps(target_mb, info.duration_secs, audio_kbps).round() as u64;
+    let budget = target_video_kbps(target_mb, info.duration_secs, audio_kbps).round() as u64;
+    // "Fit under 25 MB" is a limit, not an order to reach it: a clip already
+    // smaller than that must not be padded out to the size that was asked for.
+    let video_kbps = match video_ceiling_kbps(CompressPreset::High, info) {
+        Some(ceiling) => budget.min(ceiling),
+        None => budget,
+    };
 
     // One prefix per job, not per process. With the process id alone, two
     // target-size compressions running side by side -- the CPU lane allows up to
@@ -753,6 +819,7 @@ fn two_pass(
         ],
         output,
         temp_files: two_pass_logs(&log),
+        scripts: Vec::new(),
         claim: Some(claim),
     })
 }
@@ -775,10 +842,46 @@ fn two_pass_logs(prefix: &Path) -> Vec<PathBuf> {
 
 // ------------------------------------------------------------------ trim
 
-/// Most segments "remove silences" accepts. Each adds a `between()` term to
-/// the filter expression; 400 of them stay around 15 KB, comfortably inline on
-/// every platform's argv limit, so no filter-script file is needed.
-const MAX_KEEP_SEGMENTS: usize = 400;
+/// Most segments "remove silences" accepts. An hour of speech has several
+/// hundred pauses in it, so this is set where only a broken list would land.
+const MAX_KEEP_SEGMENTS: usize = 5000;
+
+/// Longest pair of filters passed on the command line. Windows allows 32K
+/// characters for the whole of it; anything longer goes through a file.
+const MAX_INLINE_FILTERS: usize = 16_000;
+
+/// Audio is cut on frame boundaries, so the frame is made small enough that a
+/// cut cannot be heard as late: 128 samples is under 3 ms.
+const CUT_SAMPLES: u32 = 128;
+
+/// An ffmpeg expression that picks one of `leaves` by where `clock` falls
+/// among the segment starts.
+///
+/// A tree rather than a sum of `between()` terms. FFmpeg refuses an expression
+/// nested more than 100 deep, and a sum nests one level per term, so removing
+/// silences from any recording with more than a hundred pauses failed outright.
+/// The tree is thirteen levels deep at the segment limit, and it is evaluated by
+/// walking one branch instead of every term.
+fn by_segment(clock: char, segments: &[[f64; 2]], leaves: &[String]) -> String {
+    if leaves.len() <= 1 {
+        return leaves.first().cloned().unwrap_or_else(|| arg("0"));
+    }
+    let middle = leaves.len() / 2;
+    let (left, right) = leaves.split_at(middle);
+    format!(
+        "if(lt({clock},{}),{},{})",
+        seconds(segments[middle][0]),
+        by_segment(clock, &segments[..middle], left),
+        by_segment(clock, &segments[middle..], right),
+    )
+}
+
+/// Milliseconds are as fine as a cut gets; trailing zeros only spend the
+/// command line's length.
+fn seconds(value: f64) -> String {
+    let text = format!("{value:.3}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
 
 /// Validates the keep list: sorted, non-overlapping, clamped to the duration,
 /// zero-length segments dropped.
@@ -881,7 +984,13 @@ pub fn trim(request: &TrimRequest, info: &MediaInfo) -> AppResult<Plan> {
         // Stream copy: instant and lossless, but the cut lands on the nearest
         // preceding keyframe, so the clip can start up to a few seconds early.
         // The UI labels this honestly and keeps `exact` one click away.
-        args.extend(["-c", "copy", "-map", "0"].iter().map(arg));
+        //
+        // Everything but data tracks: cameras and phones add a timecode or
+        // telemetry track that MP4 cannot take back, and mapping it failed the
+        // whole cut with "Could not find tag for codec none".
+        args.extend(
+            ["-c", "copy", "-map", "0", "-map", "-0:d", "-ignore_unknown"].iter().map(arg),
+        );
     }
     args.extend([arg("-avoid_negative_ts"), arg("make_zero")]);
     args.push(path_arg(&output));
@@ -890,6 +999,7 @@ pub fn trim(request: &TrimRequest, info: &MediaInfo) -> AppResult<Plan> {
         passes: vec![Pass { args, duration_secs: Some(duration), label: "trim" }],
         output,
         temp_files: Vec::new(),
+        scripts: Vec::new(),
         claim: Some(claim),
     })
 }
@@ -897,9 +1007,14 @@ pub fn trim(request: &TrimRequest, info: &MediaInfo) -> AppResult<Plan> {
 /// "Remove silences": keep only the listed segments and glue them together.
 ///
 /// Always a re-encode, because the cuts fall between keyframes. `select` /
-/// `aselect` drop everything outside the segments and `setpts`/`asetpts`
-/// renumber what is left so there are no gaps. The progress denominator is the
-/// kept duration, since that is how much media the encoder will produce.
+/// `aselect` drop everything outside the segments, and what is left is moved up
+/// to close the gaps. The progress denominator is the kept duration, since that
+/// is how much media the encoder will produce.
+///
+/// The picture is moved by subtracting the time removed before it, never by
+/// counting frames: phones and screen recorders do not record at a steady rate,
+/// and numbering their frames as if they did played a 15-second result's
+/// picture in 10 seconds while the sound ran on.
 fn trim_keep(
     request: &TrimRequest,
     info: &MediaInfo,
@@ -908,11 +1023,11 @@ fn trim_keep(
 ) -> AppResult<Plan> {
     let segments = clean_segments(keep, info.duration_secs)?;
     let kept: f64 = segments.iter().map(|[a, b]| b - a).sum();
-    let expr = segments
+    let inside: Vec<String> = segments
         .iter()
-        .map(|[a, b]| format!("between(t,{a:.3},{b:.3})"))
-        .collect::<Vec<_>>()
-        .join("+");
+        .map(|[a, b]| format!("between(t,{},{})", seconds(*a), seconds(*b)))
+        .collect();
+    let select = by_segment('t', &segments, &inside);
 
     let has_video = info.has_video();
     if !has_video && !info.has_audio() {
@@ -923,14 +1038,51 @@ fn trim_keep(
     let claim = output_for(&request.output_dir, &request.output_name, input, ext)?;
     let output = claim.path().to_path_buf();
 
-    let mut args = vec![arg("-i"), path_arg(input)];
+    let mut filters: Vec<(&str, String)> = Vec::new();
     if has_video {
-        args.extend([arg("-vf"), format!("select='{expr}',setpts=N/FRAME_RATE/TB")]);
-    } else {
-        args.push(arg("-vn"));
+        let mut kept_so_far = 0.0;
+        let removed: Vec<String> = segments
+            .iter()
+            .map(|[a, b]| {
+                let removed = a - kept_so_far;
+                kept_so_far += b - a;
+                seconds(removed)
+            })
+            .collect();
+        let shift = by_segment('T', &segments, &removed);
+        filters.push(("filter:v", format!("select='{select}',setpts='PTS-({shift})/TB'")));
     }
     if info.has_audio() {
-        args.extend([arg("-af"), format!("aselect='{expr}',asetpts=N/SR/TB")]);
+        // Counting samples is exact for sound, once a late start and any hole in
+        // the track have been filled with the silence they stand for.
+        filters.push((
+            "filter:a",
+            format!(
+                "aresample=async=1:first_pts=0,asetnsamples=n={CUT_SAMPLES}:p=0,\
+                 aselect='{select}',asetpts=N/SR/TB"
+            ),
+        ));
+    }
+
+    let mut args = vec![arg("-i"), path_arg(input)];
+    if !has_video {
+        args.push(arg("-vn"));
+    }
+    let inline = filters.iter().map(|(_, filter)| filter.len()).sum::<usize>() <= MAX_INLINE_FILTERS;
+    let mut scripts = Vec::new();
+    for (option, filter) in filters {
+        if inline {
+            args.extend([format!("-{option}"), filter]);
+        } else {
+            let file = std::env::temp_dir().join(format!(
+                "mt-filter-{}-{}.txt",
+                std::process::id(),
+                crate::jobs::new_id()
+            ));
+            // `-/option file` reads the option's value from the file.
+            args.extend([format!("-/{option}"), path_arg(&file)]);
+            scripts.push((file, filter));
+        }
     }
     if has_video {
         args.extend(
@@ -952,6 +1104,7 @@ fn trim_keep(
         passes: vec![Pass { args, duration_secs: Some(kept), label: "trim" }],
         output,
         temp_files: Vec::new(),
+        scripts,
         claim: Some(claim),
     })
 }
@@ -1132,10 +1285,18 @@ fn convert_video_encoder(format: &str, quality: Quality) -> Vec<String> {
     match format {
         "webm" => {
             let crf = pick(24, 28, 32, 38).to_string();
-            ["-c:v", "libvpx-vp9", "-crf", &crf, "-b:v", "0", "-row-mt", "1", "-pix_fmt", "yuv420p"]
-                .iter()
-                .map(arg)
-                .collect()
+            // libvpx's default speed is its slowest useful one. Step 4 was
+            // measured a third faster at the same size and the same SSIM, and
+            // tiles let it use more than a couple of cores.
+            [
+                "-c:v", "libvpx-vp9", "-crf", &crf, "-b:v", "0",
+                "-deadline", "good", "-cpu-used", "4",
+                "-row-mt", "1", "-tile-columns", "2",
+                "-pix_fmt", "yuv420p",
+            ]
+            .iter()
+            .map(arg)
+            .collect()
         }
         // -q:v is MPEG-4's quality scale, where lower is better.
         "avi" => {
@@ -1288,6 +1449,7 @@ pub fn convert(request: &ConvertRequest, info: &MediaInfo) -> AppResult<Plan> {
             ],
             output,
             temp_files: vec![palette],
+            scripts: Vec::new(),
             claim: Some(claim),
         });
     }
@@ -1305,9 +1467,17 @@ pub fn convert(request: &ConvertRequest, info: &MediaInfo) -> AppResult<Plan> {
     match sub_mode(&format) {
         // Explicit stream types rather than `-map 0`: a blanket map would also
         // pull in cover-art "video" streams and push them through the encoder.
-        SubMode::Copy => args.extend(
-            ["-map", "0:s?", "-map", "0:t?", "-c:s", "copy", "-c:t", "copy"].iter().map(arg),
-        ),
+        SubMode::Copy => {
+            args.extend(
+                ["-map", "0:s?", "-map", "0:t?", "-c:s", "copy", "-c:t", "copy"].iter().map(arg),
+            );
+            // MP4's own subtitle format is the one Matroska cannot carry, and it
+            // is what every subtitled MP4 has -- the app's own downloads
+            // included. Copying it failed the whole conversion.
+            for (i, _) in info.subtitles.iter().enumerate().filter(|(_, s)| s.codec == "mov_text") {
+                args.extend([format!("-c:s:{i}"), arg("srt")]);
+            }
+        }
         SubMode::Text(codec) => {
             // Text subtitles only, picked one by one: bitmap tracks cannot be
             // converted and would otherwise fail the whole job.
@@ -1383,6 +1553,7 @@ fn single_pass(
         passes: vec![Pass { args, duration_secs: duration, label }],
         output,
         temp_files: Vec::new(),
+        scripts: Vec::new(),
         claim: Some(claim),
     }
 }
@@ -1420,6 +1591,12 @@ fn copy_ext_for(stream: &AudioStream) -> Option<&'static str> {
 /// `copy_ext_for` for the file's first audio track.
 pub fn copy_audio_ext(info: &MediaInfo) -> Option<&'static str> {
     copy_ext_for(info.audio.as_ref()?)
+}
+
+/// `copy_ext_for` for the track the user picked. A film's tracks are often not
+/// in the same codec, so the first one's answer is not the others'.
+pub fn copy_track_ext(info: &MediaInfo, index: usize) -> Option<&'static str> {
+    copy_ext_for(audio_list(info).get(index)?)
 }
 
 pub fn extract_audio(request: &ExtractAudioRequest, info: &MediaInfo) -> AppResult<Plan> {
@@ -1512,11 +1689,9 @@ pub fn estimate_compressed_bytes(
         return ((kbps * 1000.0 * info.duration_secs) / 8.0) as u64;
     };
 
-    let height = max_height
-        .filter(|cap| video.height > *cap)
-        .unwrap_or(video.height)
-        .max(1) as f64;
-    let pixels = height * height * (video.width as f64 / video.height.max(1) as f64);
+    let short = video.short_side().max(1) as f64;
+    let scale = max_height.map_or(1.0, |cap| (cap as f64 / short).min(1.0));
+    let pixels = video.width as f64 * video.height as f64 * scale * scale;
     let fps = if video.fps > 0.0 { video.fps } else { 30.0 };
 
     // Bits per pixel per frame, from measured x264 output at each CRF. Rough,
@@ -1538,7 +1713,12 @@ pub fn estimate_compressed_bytes(
         _ => 1.0,
     };
 
-    let video_bps = pixels * fps * bpp * codec_factor * fps_factor;
+    let mut video_bps = pixels * fps * bpp * codec_factor * fps_factor;
+    // The same ceiling the encoder is given, so the hint never promises a file
+    // larger than the one being compressed.
+    if let Some(ceiling) = video_ceiling_kbps(preset, info) {
+        video_bps = video_bps.min(ceiling as f64 * 1000.0);
+    }
     let audio_bps = if drop_audio || !info.has_audio() {
         0.0
     } else {
@@ -1555,7 +1735,7 @@ pub fn estimate_compressed_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::probe::{AudioStream, SubtitleStream, VideoStream};
+    use crate::media::probe::SubtitleStream;
 
     fn sample(width: u32, height: u32, duration: f64) -> MediaInfo {
         MediaInfo {
@@ -1617,8 +1797,60 @@ mod tests {
     fn scaling_keeps_dimensions_even() {
         // -1 preserves aspect but can produce an odd number, which yuv420p
         // rejects outright. -2 rounds to even.
-        let filter = scale_to_height(720);
+        let filter = video_filter(&sample(1920, 1080, 10.0), Some(720), None).unwrap();
         assert!(filter.starts_with("scale=-2:720"), "{filter}");
+    }
+
+    /// "720p" of a portrait clip is 720x1280, not 406x720.
+    #[test]
+    fn a_portrait_video_is_scaled_by_its_width() {
+        let portrait = sample(1080, 1920, 10.0);
+        let filter = video_filter(&portrait, Some(720), None).unwrap();
+        assert!(filter.starts_with("scale=720:-2"), "{filter}");
+        assert_eq!(video_filter(&portrait, Some(1080), None), None);
+
+        // And it is estimated as the same number of pixels as its landscape twin.
+        let landscape = sample(1920, 1080, 10.0);
+        assert_eq!(
+            est(&portrait, CompressPreset::Balanced, Some(720)),
+            est(&landscape, CompressPreset::Balanced, Some(720)),
+        );
+    }
+
+    /// A source that is already squeezed must not come out bigger.
+    #[test]
+    fn compressing_never_spends_more_than_the_source_did() {
+        let path = temp_input("mt-ceiling.mp4");
+        let mut info = sample(1280, 720, 100.0);
+        info.video.as_mut().unwrap().bit_rate = Some(700_000);
+        info.size_bytes = 100 * (700_000 + 192_000) / 8;
+        for (preset, ceiling) in [
+            (CompressPreset::Small, 385),
+            (CompressPreset::Balanced, 525),
+            (CompressPreset::High, 630),
+        ] {
+            let mut r = compress_request(&path);
+            r.preset = preset;
+            let a = joined(&compress(&r, &info).unwrap(), 0);
+            assert!(a.contains(&format!("-maxrate {ceiling}k -bufsize {}k", ceiling * 4)), "{a}");
+            assert!(est(&info, preset, None) <= info.size_bytes, "{preset:?}");
+        }
+
+        // A size to fit under is not a size to be padded out to.
+        let mut r = compress_request(&path);
+        r.target_size_mb = Some(500.0);
+        let a = joined(&compress(&r, &info).unwrap(), 1);
+        assert!(a.contains("-b:v 630k"), "{a}");
+
+        // Matroska reports no per-stream rate: the container's, less the sound.
+        info.video.as_mut().unwrap().bit_rate = None;
+        info.bit_rate = Some(800_000);
+        info.audio_streams = vec![aud("aac", 2, Some(100))];
+        assert_eq!(source_video_kbps(&info), Some(700));
+        info.bit_rate = None;
+        assert_eq!(source_video_kbps(&info), None);
+        assert!(!joined(&compress(&compress_request(&path), &info).unwrap(), 0).contains("-maxrate"));
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// The resolution control replaced the resize tool, so `max_height` is now
@@ -1681,6 +1913,8 @@ mod tests {
         assert!(!args.contains("-to"), "-to is ambiguous after -ss: {args}");
         // Fast path is a stream copy.
         assert!(args.contains("-c copy"), "{args}");
+        // A camera's timecode track cannot be written back to MP4.
+        assert!(args.contains("-map 0 -map -0:d"), "{args}");
 
         std::fs::remove_file(&path).unwrap();
     }
@@ -2220,7 +2454,13 @@ mod tests {
         let mkv = convert(&convert_request(&path, "mt-subs-mkv", "mkv"), &info).unwrap();
         assert!(joined(&mkv, 0).contains("-map 0:s? -map 0:t?"), "{}", joined(&mkv, 0));
         assert_eq!(convert_preview("mkv", None, None, None, &info).unwrap().dropped_subtitles, 0);
+        assert!(!joined(&mkv, 0).contains("srt"), "{}", joined(&mkv, 0));
         assert_eq!(convert_preview("webm", None, None, None, &info).unwrap().dropped_subtitles, 1);
+
+        // MP4's subtitles are the one kind Matroska refuses.
+        info.subtitles = vec![sub("subrip", false), sub("mov_text", false)];
+        let mkv = convert(&convert_request(&path, "mt-subs-mkv2", "mkv"), &info).unwrap();
+        assert!(joined(&mkv, 0).contains("-c:s copy -c:t copy -c:s:1 srt"), "{}", joined(&mkv, 0));
         std::fs::remove_file(&path).unwrap();
     }
 
@@ -2236,7 +2476,7 @@ mod tests {
         let mut r = convert_request(&path, "mt-q-webm", "webm");
         r.quality = Some(Quality::Same);
         let a = joined(&convert(&r, &fixture("h264", "aac")).unwrap(), 0);
-        assert!(a.contains("-c:v libvpx-vp9 -crf 24 -b:v 0 -row-mt 1"), "{a}");
+        assert!(a.contains("-c:v libvpx-vp9 -crf 24 -b:v 0 -deadline good -cpu-used 4 -row-mt 1 -tile-columns 2"), "{a}");
         assert!(a.contains("-c:a libopus -b:a 128k"), "{a}");
         let avi = convert(&convert_request(&path, "mt-q-avi", "avi"), &fixture("vp9", "opus")).unwrap();
         let a = joined(&avi, 0);
@@ -2362,13 +2602,18 @@ mod tests {
         let plan = trim(&r, &sample(1920, 1080, 10.0)).unwrap();
         let a = joined(&plan, 0);
         assert!(
-            a.contains("select='between(t,1.000,2.500)+between(t,5.000,10.000)',setpts=N/FRAME_RATE/TB"),
+            // Moved by the time removed before each part, not by frame count.
+            a.contains(
+                "-filter:v select='if(lt(t,5),between(t,1,2.5),between(t,5,10))',\
+                 setpts='PTS-(if(lt(T,5),1,3.5))/TB'"
+            ),
             "{a}"
         );
         assert!(
-            a.contains("aselect='between(t,1.000,2.500)+between(t,5.000,10.000)',asetpts=N/SR/TB"),
+            a.contains("aselect='if(lt(t,5),between(t,1,2.5),between(t,5,10))',asetpts=N/SR/TB"),
             "{a}"
         );
+        assert!(plan.scripts.is_empty());
         assert!(a.contains("libx264") && !a.contains("-ss"), "{a}");
         assert_eq!(plan.passes[0].duration_secs, Some(6.5));
 
@@ -2377,7 +2622,8 @@ mod tests {
         r.keep = Some(vec![[0.0, 3.0]]);
         let plan = trim(&r, &audio_sample(60.0, Some(128))).unwrap();
         let a = joined(&plan, 0);
-        assert!(a.contains("-af aselect=") && !a.contains("-vf") && a.contains("libmp3lame"), "{a}");
+        assert!(a.contains("aselect='between(t,0,3)'"), "{a}");
+        assert!(!a.contains("filter:v") && a.contains("libmp3lame"), "{a}");
         assert_eq!(plan.output.extension().unwrap(), "mp3");
 
         // Overlap and too many segments are errors.
@@ -2387,10 +2633,30 @@ mod tests {
         let many = |n: usize| -> Vec<[f64; 2]> {
             (0..n).map(|i| [i as f64 * 2.0, i as f64 * 2.0 + 1.0]).collect()
         };
-        r.keep = Some(many(401));
-        assert!(trim(&r, &sample(1920, 1080, 10_000.0)).is_err());
-        r.keep = Some(many(400));
-        assert!(trim(&r, &sample(1920, 1080, 10_000.0)).is_ok());
+        r.keep = Some(many(MAX_KEEP_SEGMENTS + 1));
+        assert!(trim(&r, &sample(1920, 1080, 20_000.0)).is_err());
+        r.keep = Some(many(MAX_KEEP_SEGMENTS));
+        let plan = trim(&r, &sample(1920, 1080, 20_000.0)).unwrap();
+
+        // Far past what a Windows command line holds, so it goes through files.
+        assert!(joined(&plan, 0).len() < 2_000);
+        assert_eq!(plan.scripts.len(), 2);
+        for (file, filter) in &plan.scripts {
+            assert!(joined(&plan, 0).contains(&*file.to_string_lossy()));
+            // FFmpeg refuses an expression nested more than 100 deep.
+            let (mut depth, mut deepest) = (0, 0);
+            for c in filter.chars() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                deepest = deepest.max(depth);
+            }
+            assert!(deepest < 20, "{deepest}");
+            // None longer than a `+` chain either, which nests just the same.
+            assert!(!filter.contains(")+"));
+        }
         std::fs::remove_file(&path).unwrap();
     }
 }
